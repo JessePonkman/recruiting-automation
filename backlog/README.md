@@ -34,5 +34,39 @@ Normalized CV is OUT of the MVP.
 `passed = weighted_mean(hard,soft,cultural; weights) >= threshold AND score_hard >= hard_floor`.
 Failing flags `below_threshold`, never deletes. HR can override with a reason (logged in `stage_event`).
 
-## Order
-T01 -> T02 -> (T03, T04) -> T05 -> (T06, T09); T07 (after T03); T08 (after T05, T07); T10 (after T04, T05) -> T11 (also T08) -> T12 -> (T13, T14); T15 (after T03) -> T16 -> T17 -> T18; T19 last.
+## Dependencies (a ticket starts when all its deps are MERGED to main)
+| Ticket | Depends on |
+|---|---|
+| T01 skeleton | none |
+| T02 schema | T01 |
+| T03 auth | T02 |
+| T04 blob storage | T01 |
+| T05 candidate upload | T03, T04 |
+| T06 bulk upload | T05 |
+| T07 positions | T03 |
+| T08 applications | T05, T07 |
+| T09 email ingestion | T05 |
+| T10 CV text + LLM client | T04 |
+| T11 scoring | T10, T08 |
+| T12 threshold | T11 |
+| T13 scoring worker | T12 |
+| T14 highlights | T12 |
+| T15 frontend scaffold | T01 |
+| T16 UI positions/candidates | T15, T07, T06 |
+| T17 UI pipeline | T16, T08 |
+| T18 UI application detail | T17, T14 |
+| T19 deploy | all |
+
+## Waves (earliest start)
+1. T01
+2. T02, T04, T15
+3. T03, T10
+4. T05, T07
+5. T06, T08, T09
+6. T11, T16
+7. T12, T17
+8. T13, T14
+9. T18
+10. T19
+
+Critical path: T01 > T02 > T03 > T05 > T08 > T11 > T12 > T14 > T18 > T19.

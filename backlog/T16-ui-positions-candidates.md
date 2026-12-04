@@ -1,5 +1,5 @@
 # T16: Positions and candidates UI
-Depends on: T15, T07, T05, T06
+Depends on: T15, T07, T06
 
 Positions list/create/edit (JD text, values profile, scoring config with sensible inputs and the defaults from T07).
 Candidates list with search, upload form (single and multi-file) showing per-file results from the bulk endpoint, including duplicates linking to the existing candidate.

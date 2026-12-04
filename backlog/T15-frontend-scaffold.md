@@ -1,5 +1,5 @@
 # T15: Frontend scaffold and login
-Depends on: T03
+Depends on: T01 (login contract is defined in T03: POST /auth/login {email,password} -> {access_token})
 
 `frontend/` with Vite + React + TypeScript, react-router, and a typed API client (fetch wrapper that adds the JWT and redirects to /login on 401).
 Login page, protected routes, a layout with nav (Positions, Candidates). API base URL from `VITE_API_URL`. Vitest + Testing Library.

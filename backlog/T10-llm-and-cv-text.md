@@ -1,5 +1,5 @@
 # T10: CV text extraction and LLM client
-Depends on: T04, T05
+Depends on: T04
 
 1. `extract_text(blob_key) -> str` using pypdf (PDF) and python-docx (DOCX). Empty result (e.g. scanned PDF) raises `NoTextError`.
 2. `llm.py`: thin wrapper over the Anthropic SDK with one function `structured(prompt, system, schema, model)` that forces a tool call returning JSON matching a pydantic schema, retries once on schema failure, and returns `(parsed, model_version)`. Model id comes from env `LLM_MODEL`.
