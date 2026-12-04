@@ -1,0 +1,34 @@
+# AI dev team
+
+Subagents live in `.claude/agents/`. Pipeline: planner → tester (red) → implementer → reviewer → tester (green) → pr-creator → deployer. Run `/dev-team <task>` for the full pipeline or `/dev-team-batch a ;; b` for parallel tasks. Guardrails are hooks in `.claude/hooks/`, not just prompts. Harness regression tasks live in `evals/` (see `evals/run.sh`).
+
+## Project commands
+Build, lint (+typecheck), format, test, dependency audit: set them in `.claude/project.env` (single source for hooks, agents and evals).
+- Run / e2e check: `docker compose up -d` then `uvicorn app.main:app` (backend/) and `npm run dev` (frontend/). Details in README after T01.
+- Deploy (staging) (TODO):
+- Deploy (prod) (TODO):
+
+## Conventions
+- Test first: tests are written (and seen failing for the right reason) before code. Tests assert behavior through the public interface, never implementation.
+- Smallest diff that works; subtract before you add; reuse existing code before adding new (ponytail skill, vendored in `.claude/skills/`).
+- Long changes are never blocked, but must be very well justified (`plan.json` → `justification`, repeated in the PR body).
+- Never commit secrets; new dependencies must be in the plan. Hooks scan before commit/push and audit dependencies before push and deploy.
+- Never commit to the default branch; never force-push; humans merge PRs.
+- Agents persist state in `.dev-team/<slug>/` (`plan.json`, `progress.md`); read it before starting.
+- Report results faithfully: failing tests/checks are reported with output, never hidden.
+
+- Python quality trifecta on changed files: crapper (every function CRAP < 10) and dryer (no duplication at similarity >= 0.8) gate the implementer; mutator (kill survivors, delete dead code) runs in the tester's GREEN phase. Configure in `.claude/project.env` (`QUALITY_TOOLS`, `CRAP_MAX`, `DRY_THRESHOLD`; set `QUALITY_TOOLS=""` for non-Python projects). Each tool creates a `.venv` in its `tools/` folder on first run, and crapper installs `coverage`/`pytest` into the project's interpreter if missing.
+
+## Project: recruiting automation
+- Spec, data model and tickets: `backlog/README.md` and `backlog/Txx-*.md`. The ticket text is the task; its acceptance criteria are the `verify` checks.
+- Backend `backend/` (FastAPI, SQLAlchemy 2, Alembic, pytest, ruff). Frontend `frontend/` (Vite, React, TS, Vitest).
+- Parallel agents share one docker-compose Postgres/MinIO: tests MUST create a uniquely named database (random suffix) and bucket per test session and drop them after. Never use fixed names or ports other than the compose ones.
+- Never call the real Anthropic API or IMAP in tests; mock them.
+- Each ticket touches only what it lists. If you need something owned by another ticket, stop and report instead of building it.
+
+## Third-party
+- `.claude/skills/ponytail*` are vendored from the MIT-licensed ponytail plugin (see `THIRD_PARTY/ponytail-LICENSE`).
+- `tools/{crapper,dryer,mutator}` are vendored, unmodified, from unclebob's 0BSD repos at the commits pinned in `THIRD_PARTY/unclebob-tools.md`.
+
+## Lessons
+Rules learned from past reviews. Appended by `/dev-team` with the owner's approval; every agent reads this section.
