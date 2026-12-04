@@ -5,3 +5,10 @@ dist/
 .pytest_cache/
 .ruff_cache/
 *.pyc
+.dev-team/
+.claude/worktrees/
+.metrics/
+.coverage
+tools/*/.venv/
+tools/*/*.egg-info/
+tools/*/src/*.egg-info/
