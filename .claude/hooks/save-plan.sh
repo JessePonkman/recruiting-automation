@@ -3,7 +3,9 @@
 # Invalid plan -> exit 2 so the planner fixes it (one retry; on the second stop it is let go and the failure is logged).
 . "$(dirname "$0")/lib.sh"
 d=$(task_dir)
-json=$(jq -r '.last_assistant_message // empty' <<<"$input" | sed -n '/^```json/,/^```/p' | sed '1d;$d')
+json=$(jq -r '.last_assistant_message // empty' <<<"$input" | sed -n '/^[[:space:]]*```json/,/^[[:space:]]*```[[:space:]]*$/p' | sed '1d;$d')
+# debug aid: when nothing was extracted, keep the raw payload shape so the failure can be diagnosed
+[ -z "$json" ] && { jq -c '{keys:keys, lam_len:((.last_assistant_message//"")|length), lam_head:((.last_assistant_message//"")|.[0:400])}' <<<"$input" > "${d}save-plan-debug.json" 2>&1; }
 errs=$(printf '%s' "$json" | "$(dirname "$0")/validate-plan.sh" - 2>&1); rc=$?
 if [ $rc -eq 0 ]; then
   printf '%s' "$json" | jq . > "${d}plan.json"
