@@ -1,6 +1,8 @@
 import secrets
 import uuid
 
+import anthropic
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -237,6 +239,29 @@ def test_on_demand_invalid_model_output_returns_502(
 ):
     application_id = _below_threshold_application(migrated_engine)
     fake_cv["client"] = FakeClient({"strengths": []}, {"strengths": []})
+
+    r = _post(client, application_id, hr["headers"])
+
+    assert r.status_code == 502
+    assert reload(migrated_engine, application_id).highlights is None
+
+
+def test_on_demand_sdk_rate_limit_returns_502(client, hr, fake_cv, migrated_engine):
+    application_id = _below_threshold_application(migrated_engine)
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+
+    class RateLimited:
+        def __init__(self):
+            self.messages = self
+
+        def create(self, **kwargs):
+            raise anthropic.RateLimitError(
+                "rate limited",
+                response=httpx.Response(429, request=request),
+                body=None,
+            )
+
+    fake_cv["client"] = RateLimited()
 
     r = _post(client, application_id, hr["headers"])
 

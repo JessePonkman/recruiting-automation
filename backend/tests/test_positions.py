@@ -223,3 +223,34 @@ def test_every_position_route_requires_a_token(client, method, path):
     r = client.request(method, path, json={})
 
     assert r.status_code == 401
+
+
+OVERFLOW = {"hard": 1e308, "soft": 1e308, "cultural": 0}
+
+
+def test_weights_whose_sum_overflows_are_rejected_on_create(client, auth):
+    title = f"overflow-{uuid.uuid4().hex[:8]}"
+
+    r = client.post(
+        "/api/positions",
+        json=_body(title=title, scoring_config=_config(OVERFLOW)),
+        headers=auth,
+    )
+
+    assert r.status_code == 422
+    listed = client.get("/api/positions", headers=auth).json()
+    assert title not in [p["title"] for p in listed]
+
+
+def test_weights_whose_sum_overflows_are_rejected_on_put(client, auth):
+    created = _create(client, auth, scoring_config=_config(threshold=70))
+
+    r = client.put(
+        f"/api/positions/{created['id']}",
+        json=_body(scoring_config=_config(OVERFLOW)),
+        headers=auth,
+    )
+
+    assert r.status_code == 422
+    fetched = client.get(f"/api/positions/{created['id']}", headers=auth).json()
+    assert fetched["scoring_config"] == created["scoring_config"]

@@ -10,7 +10,7 @@ MAX_TOKENS = 4096
 
 
 class LLMError(Exception):
-    """The model did not return output matching the schema after retrying."""
+    """The LLM step failed: no model configured, an Anthropic API error, or no schema-valid output after retrying."""
 
 
 def structured(
@@ -22,6 +22,8 @@ def structured(
 ) -> tuple[BaseModel, str]:
     settings = Settings()
     model = model or settings.LLM_MODEL
+    if not model:
+        raise LLMError("LLM_MODEL is not set; configure it in the environment")
     client = client or anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
     tool = {
         "name": TOOL_NAME,
@@ -29,14 +31,17 @@ def structured(
         "input_schema": schema.model_json_schema(),
     }
     for _ in range(ATTEMPTS):
-        response = client.messages.create(
-            model=model,
-            max_tokens=MAX_TOKENS,
-            system=system,
-            tools=[tool],
-            tool_choice={"type": "tool", "name": TOOL_NAME},
-            messages=[{"role": "user", "content": prompt}],
-        )
+        try:
+            response = client.messages.create(
+                model=model,
+                max_tokens=MAX_TOKENS,
+                system=system,
+                tools=[tool],
+                tool_choice={"type": "tool", "name": TOOL_NAME},
+                messages=[{"role": "user", "content": prompt}],
+            )
+        except anthropic.APIError as exc:  # the SDK already retried
+            raise LLMError(f"Anthropic API error: {exc}") from exc
         block = next((b for b in response.content if b.type == "tool_use"), None)
         if block is None:
             continue

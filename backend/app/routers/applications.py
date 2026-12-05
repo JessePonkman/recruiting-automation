@@ -165,7 +165,7 @@ def move_stage(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    application = db.get(Application, application_id)
+    application = db.get(Application, application_id, with_for_update=True)
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found")
     if not _allowed(application.stage, body.to_stage, body.reason):

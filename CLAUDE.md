@@ -32,3 +32,6 @@ Build, lint (+typecheck), format, test, dependency audit: set them in `.claude/p
 
 ## Lessons
 Rules learned from past reviews. Appended by `/dev-team` with the owner's approval; every agent reads this section.
+- Don't build a fresh instance in production code to dodge cached state (`@lru_cache`) that tests left behind; clear the cache in a test fixture (or use `app.dependency_overrides`) instead.
+- To wait for a lock in a Postgres test, poll `pg_stat_activity` from an AUTOCOMMIT connection: inside one transaction it returns a cached snapshot, so the wait is never seen.
+- A test for a row lock must have a competing transaction actually holding the lock at that moment; if the competitor commits first, the lock is never exercised (mutation testing will show `with_for_update` surviving).

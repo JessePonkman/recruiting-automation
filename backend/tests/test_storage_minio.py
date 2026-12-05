@@ -4,8 +4,11 @@ import uuid
 import boto3
 import pytest
 from botocore.config import Config
+from botocore.exceptions import ClientError
+from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.main import create_app
 from app.storage import BlobStorage
 
 
@@ -55,3 +58,43 @@ def test_put_get_and_presigned_url_round_trip_on_minio(storage):
     with urllib.request.urlopen(storage.presigned_url("cv/roundtrip.pdf", 60)) as resp:
         assert resp.status == 200
         assert resp.read() == payload
+
+
+@pytest.fixture
+def fresh_bucket(raw_client, monkeypatch):
+    name = f"recruiting-t22-{uuid.uuid4().hex[:12]}"
+    monkeypatch.setenv("S3_BUCKET", name)
+    yield name
+    try:
+        raw_client.delete_bucket(Bucket=name)
+    except ClientError:
+        pass
+
+
+def _bucket_exists(raw_client, name):
+    try:
+        raw_client.head_bucket(Bucket=name)
+    except ClientError:
+        return False
+    return True
+
+
+def test_app_startup_creates_the_bucket_when_enabled(
+    raw_client, fresh_bucket, monkeypatch
+):
+    monkeypatch.setenv("S3_CREATE_BUCKET", "true")
+    assert not _bucket_exists(raw_client, fresh_bucket)
+
+    with TestClient(create_app()):
+        assert _bucket_exists(raw_client, fresh_bucket)
+
+
+def test_app_startup_leaves_the_bucket_alone_when_disabled(
+    raw_client, fresh_bucket, monkeypatch
+):
+    monkeypatch.setenv("S3_CREATE_BUCKET", "false")
+
+    with TestClient(create_app()):
+        pass
+
+    assert not _bucket_exists(raw_client, fresh_bucket)

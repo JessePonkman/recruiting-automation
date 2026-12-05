@@ -27,6 +27,9 @@ def main(argv: list[str] | None = None, *, session_factory=None) -> int:
 
     email = normalize_email(args.email)
     password = _read_password("Password: ")
+    if not password:
+        print("Password must not be empty; no user created.", file=sys.stderr)
+        return 1
     if password != _read_password("Repeat password: "):
         print("Passwords do not match; no user created.", file=sys.stderr)
         return 1

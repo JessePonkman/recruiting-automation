@@ -1,3 +1,4 @@
+import math
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
@@ -22,7 +23,7 @@ class Weights(BaseModel):
     @model_validator(mode="after")
     def normalize(self):
         total = self.hard + self.soft + self.cultural
-        if total <= 0:
+        if not math.isfinite(total) or total <= 0:
             raise ValueError("weights must sum to more than 0")
         self.hard /= total
         self.soft /= total
