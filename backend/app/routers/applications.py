@@ -7,7 +7,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, protected
+from app.cv_text import NoTextError
 from app.db import get_db
+from app.highlights import generate_highlights
+from app.llm import LLMError
 from app.models import (
     APPLICATION_SOURCES,
     STAGES,
@@ -160,3 +163,23 @@ def move_stage(
     application.stage = body.to_stage
     db.commit()
     return _view(application)
+
+
+@router.post("/applications/{application_id}/highlights")
+def create_highlights(
+    application_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
+    application = db.get(Application, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    try:
+        return generate_highlights(application, db)
+    except NoTextError:
+        raise HTTPException(
+            status_code=422, detail="CV has no extractable text"
+        ) from None
+    except LLMError:
+        raise HTTPException(
+            status_code=502, detail="Highlights could not be generated"
+        ) from None
