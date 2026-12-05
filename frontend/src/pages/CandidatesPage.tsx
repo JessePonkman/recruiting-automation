@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { listCandidates, type CandidatePage } from "../api/candidates";
 import { UploadForm } from "../candidates/UploadForm";
 
@@ -41,7 +42,9 @@ export function CandidatesPage() {
           <tbody>
             {page.items.map((c) => (
               <tr key={c.id}>
-                <td>{c.full_name}</td>
+                <td>
+                  <Link to={`/candidates/${c.id}`}>{c.full_name}</Link>
+                </td>
                 <td>{c.email ?? ""}</td>
                 <td>{c.phone}</td>
               </tr>

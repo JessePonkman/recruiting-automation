@@ -2,6 +2,8 @@ import { Navigate, Route, Routes } from "react-router";
 import { AuthProvider } from "./auth/AuthProvider";
 import { RequireAuth } from "./auth/RequireAuth";
 import { Layout } from "./layout/Layout";
+import { ApplicationDetailPage } from "./pages/ApplicationDetailPage";
+import { CandidateDetailPage } from "./pages/CandidateDetailPage";
 import { CandidatesPage } from "./pages/CandidatesPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PositionFormPage } from "./pages/PositionFormPage";
@@ -20,6 +22,8 @@ export function App() {
             <Route path="/positions/:id/edit" element={<PositionFormPage />} />
             <Route path="/positions/:id/pipeline" element={<PipelinePage />} />
             <Route path="/candidates" element={<CandidatesPage />} />
+            <Route path="/candidates/:id" element={<CandidateDetailPage />} />
+            <Route path="/applications/:id" element={<ApplicationDetailPage />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/positions" replace />} />
