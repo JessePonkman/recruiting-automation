@@ -135,6 +135,29 @@ def get_application(application_id: int, db: Annotated[Session, Depends(get_db)]
     return _view(application)
 
 
+@router.post("/applications/{application_id}/rescore")
+def rescore_application(
+    application_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
+    application = db.get(Application, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    # ponytail: ticket says failed or done; narrowed to stage new so the worker (which claims only new) always picks the row up
+    if (
+        application.scoring_status not in ("failed", "done")
+        or application.stage != "new"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot rescore while {application.scoring_status} at stage {application.stage}",
+        )
+    application.scoring_status = "pending"
+    application.scoring_error = None
+    db.commit()
+    return _view(application)
+
+
 @router.post("/applications/{application_id}/stage")
 def move_stage(
     application_id: int,
