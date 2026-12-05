@@ -55,6 +55,8 @@ def score_application(application_id: int, db: Session, *, client=None, storage=
         db.commit()
         return
 
+    # re-read the stage under a row lock (held until commit, not during the LLM call)
+    db.refresh(application, with_for_update=True)
     cultural = result.cultural if position.values_profile.strip() else None
     application.score_hard = result.hard.score
     application.score_soft = result.soft.score
@@ -67,14 +69,6 @@ def score_application(application_id: int, db: Session, *, client=None, storage=
     application.model_version = model_version
     application.scoring_status = "done"
     application.scoring_error = None
-    db.add(
-        StageEvent(
-            application_id=application.id,
-            from_stage=application.stage,
-            to_stage="scored",
-        )
-    )
-    application.stage = "scored"
     application.weighted_score, application.passed = evaluate(
         {
             "hard": application.score_hard,
@@ -83,16 +77,25 @@ def score_application(application_id: int, db: Session, *, client=None, storage=
         },
         position.scoring_config,
     )
-    if not application.passed:
+    if application.stage == "new":  # HR may have moved it while the LLM ran
         db.add(
             StageEvent(
                 application_id=application.id,
-                from_stage="scored",
-                to_stage="below_threshold",
-                reason="below threshold",
+                from_stage="new",
+                to_stage="scored",
             )
         )
-        application.stage = "below_threshold"
+        application.stage = "scored"
+        if not application.passed:
+            db.add(
+                StageEvent(
+                    application_id=application.id,
+                    from_stage="scored",
+                    to_stage="below_threshold",
+                    reason="below threshold",
+                )
+            )
+            application.stage = "below_threshold"
     db.commit()
     if application.passed:
         try:

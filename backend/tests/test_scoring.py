@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -6,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.models import Application, Candidate, Position, StageEvent
@@ -480,3 +482,76 @@ def test_without_an_hr_move_scoring_still_advances_the_stage(
 
     assert reload(migrated_engine, application_id).stage == final_stage
     assert _events(migrated_engine, application_id) == events
+
+
+class LockHoldingClient(FakeClient):
+    """HR has the row locked (FOR UPDATE) when the LLM call returns, and commits a
+    rejection only once something is blocked waiting on that lock."""
+
+    def __init__(self, engine, application_id, *payloads):
+        super().__init__(*payloads)
+        create = self.messages.create
+        self.releaser = None
+
+        def create_with_hr_holding_the_row(**kwargs):
+            if self.messages.calls:  # only the scoring call, not the highlights call
+                return create(**kwargs)
+            hr = Session(engine)
+            hr.execute(
+                select(Application)
+                .where(Application.id == application_id)
+                .with_for_update()
+            ).one()
+
+            def release_once_blocked():
+                with engine.connect().execution_options(
+                    isolation_level="AUTOCOMMIT"
+                ) as probe:
+                    deadline = time.monotonic() + 15
+                    while (
+                        time.monotonic() < deadline
+                        and not probe.execute(
+                            text(
+                                "SELECT 1 FROM pg_stat_activity "
+                                "WHERE wait_event_type = 'Lock' "
+                                "AND datname = current_database()"
+                            )
+                        ).first()
+                    ):
+                        time.sleep(0.02)
+                hr.add(
+                    StageEvent(
+                        application_id=application_id,
+                        from_stage="new",
+                        to_stage="rejected",
+                    )
+                )
+                hr.get(Application, application_id).stage = "rejected"
+                hr.commit()
+                hr.close()
+
+            self.releaser = threading.Thread(target=release_once_blocked)
+            self.releaser.start()
+            return create(**kwargs)
+
+        self.messages.create = create_with_hr_holding_the_row
+
+
+def test_scoring_waits_for_an_hr_move_holding_the_row_and_keeps_rejected(
+    migrated_engine,
+):
+    application_id, storage = seed(
+        migrated_engine, scoring_config=RACE_CONFIGS["passing"]
+    )
+    client = LockHoldingClient(
+        migrated_engine, application_id, GOOD_SCORES, GOOD_HIGHLIGHTS
+    )
+
+    run(migrated_engine, application_id, storage, client)
+    client.releaser.join(timeout=15)
+
+    application = reload(migrated_engine, application_id)
+    assert application.stage == "rejected"
+    assert application.scoring_status == "done"
+    assert application.score_hard == 72
+    assert _events(migrated_engine, application_id) == [("new", "rejected")]
