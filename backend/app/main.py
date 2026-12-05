@@ -1,16 +1,25 @@
 import importlib
 import pkgutil
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import routers
 from app.config import Settings
+from app.storage import BlobStorage
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    # fresh instance: get_storage() is lru_cached and may hold stale settings
+    BlobStorage(Settings()).ensure_bucket()
+    yield
 
 
 def create_app() -> FastAPI:
     settings = Settings()
-    app = FastAPI()
+    app = FastAPI(lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
