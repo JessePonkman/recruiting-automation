@@ -8,6 +8,7 @@ import email
 import imaplib
 import io
 import logging
+import ssl
 import sys
 import time
 from collections.abc import Iterator
@@ -43,7 +44,9 @@ class ImapMailbox:
         self._conn = None
 
     def __enter__(self) -> Self:
-        self._conn = imaplib.IMAP4_SSL(self.host)  # looked up at call time
+        self._conn = imaplib.IMAP4_SSL(  # looked up at call time
+            self.host, ssl_context=ssl.create_default_context()
+        )
         self._conn.login(self.user, self.password)
         self._conn.select(self.folder)
         return self

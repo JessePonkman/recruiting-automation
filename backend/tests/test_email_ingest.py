@@ -1,6 +1,7 @@
 import hashlib
 import imaplib
 import io
+import ssl
 import uuid
 import zipfile
 from email.message import EmailMessage
@@ -207,9 +208,11 @@ class FakeServer:
         self.fetch_specs: list[str] = []
         self.store_calls: list[tuple] = []
         self.connect_failures = 0
+        self.ssl_contexts: list = []
 
-    def connect(self, host):
+    def connect(self, host, ssl_context=None):
         self.hosts.append(host)
+        self.ssl_contexts.append(ssl_context)
         if self.connect_failures:
             self.connect_failures -= 1
             raise OSError("connection refused")
@@ -271,6 +274,16 @@ def test_imap_mailbox_reads_without_marking_seen_and_marks_on_request(imap):
     assert imap.folders == ["INBOX"]
     assert imap.fetch_specs == ["(BODY.PEEK[])"]
     assert imap.store_calls == [("7", "+FLAGS", "\\Seen")]
+
+
+def test_imap_mailbox_verifies_the_server_certificate(imap):
+    with ImapMailbox("imap.example.test", "hr-user", "app-password", "INBOX"):
+        pass
+
+    [ctx] = imap.ssl_contexts
+    assert (
+        ctx is not None and ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    )
 
 
 def set_imap_env(monkeypatch, folder=None):
