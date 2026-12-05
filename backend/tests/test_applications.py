@@ -1,0 +1,424 @@
+import secrets
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import create_access_token
+from app.db import get_db
+from app.main import create_app
+from app.models import Application, Candidate, StageEvent, User
+
+PIPELINE_STAGES = [
+    "new",
+    "scored",
+    "below_threshold",
+    "shortlisted",
+    "interview",
+    "offer",
+    "hired",
+]
+
+
+@pytest.fixture(autouse=True)
+def jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(32))
+
+
+@pytest.fixture
+def client(migrated_engine):
+    def _get_db():
+        with Session(migrated_engine) as session:
+            yield session
+
+    app = create_app()
+    app.dependency_overrides[get_db] = _get_db
+    return TestClient(app)
+
+
+@pytest.fixture
+def hr(migrated_engine):
+    with Session(migrated_engine) as session:
+        user = User(
+            email=f"hr-{uuid.uuid4().hex[:10]}@example.com", password_hash="unused"
+        )
+        session.add(user)
+        session.commit()
+        return {
+            "headers": {"Authorization": f"Bearer {create_access_token(user.id)}"},
+            "id": user.id,
+        }
+
+
+def _candidate(engine) -> int:
+    digest = uuid.uuid4().hex + uuid.uuid4().hex
+    with Session(engine) as session:
+        candidate = Candidate(
+            full_name="Ada Lovelace",
+            email=f"ada-{uuid.uuid4().hex[:10]}@example.com",
+            phone="",
+            linkedin_url=None,
+            cv_blob_key=f"cv/{digest}.pdf",
+            cv_sha256=digest,
+            cv_kind="raw",
+            cv_uploaded_at=datetime.now(UTC),
+        )
+        session.add(candidate)
+        session.commit()
+        return candidate.id
+
+
+def _position(client, hr) -> int:
+    body = {"title": "Backend engineer", "jd_text": "Ship small, tested services."}
+    r = client.post("/api/positions", json=body, headers=hr["headers"])
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _apply(client, hr, candidate_id, position_id, **overrides):
+    body = {
+        "candidate_id": candidate_id,
+        "position_id": position_id,
+        "source": "manual",
+    }
+    body.update(overrides)
+    return client.post("/api/applications", json=body, headers=hr["headers"])
+
+
+def _created(client, hr, candidate_id, position_id, **overrides) -> dict:
+    r = _apply(client, hr, candidate_id, position_id, **overrides)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _set_stage(engine, application_id, stage):
+    """Stands in for the T13 scoring worker, which moves applications to scored and below_threshold."""
+    with Session(engine) as session:
+        session.get(Application, application_id).stage = stage
+        session.commit()
+
+
+def _events(engine, application_id):
+    with Session(engine) as session:
+        rows = session.scalars(
+            select(StageEvent)
+            .where(StageEvent.application_id == application_id)
+            .order_by(StageEvent.id)
+        ).all()
+        return [(e.from_stage, e.to_stage, e.by_user_id, e.reason) for e in rows]
+
+
+def _move(client, hr, application_id, to_stage, reason=None):
+    body = {"to_stage": to_stage}
+    if reason is not None:
+        body["reason"] = reason
+    return client.post(
+        f"/api/applications/{application_id}/stage", json=body, headers=hr["headers"]
+    )
+
+
+# Create
+
+
+def test_create_starts_new_and_pending_for_scoring(client, hr, migrated_engine):
+    candidate_id, position_id = _candidate(migrated_engine), _position(client, hr)
+
+    app = _created(client, hr, candidate_id, position_id)
+
+    assert app["stage"] == "new"
+    assert app["scoring_status"] == "pending"
+    assert app["candidate_id"] == candidate_id
+    assert app["position_id"] == position_id
+
+
+def test_create_writes_a_creation_event_by_the_current_user(
+    client, hr, migrated_engine
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    assert _events(migrated_engine, app["id"]) == [(None, "new", hr["id"], None)]
+
+
+def test_duplicate_candidate_and_position_returns_409(client, hr, migrated_engine):
+    candidate_id, position_id = _candidate(migrated_engine), _position(client, hr)
+    app = _created(client, hr, candidate_id, position_id)
+
+    r = _apply(client, hr, candidate_id, position_id)
+
+    assert r.status_code == 409
+    assert len(_events(migrated_engine, app["id"])) == 1
+
+
+def test_unknown_candidate_or_position_returns_404(client, hr, migrated_engine):
+    candidate_id, position_id = _candidate(migrated_engine), _position(client, hr)
+    assert _apply(client, hr, candidate_id, position_id).status_code == 201
+
+    assert _apply(client, hr, 10**9, position_id).status_code == 404
+    assert _apply(client, hr, candidate_id, 10**9).status_code == 404
+
+
+def test_closed_position_rejects_applications(client, hr, migrated_engine):
+    candidate_id, position_id = _candidate(migrated_engine), _position(client, hr)
+    assert _apply(client, hr, candidate_id, position_id).status_code == 201
+    other_candidate = _candidate(migrated_engine)
+    closed = client.post(f"/api/positions/{position_id}/close", headers=hr["headers"])
+    assert closed.status_code == 200, closed.text
+
+    r = _apply(client, hr, other_candidate, position_id)
+
+    assert r.status_code == 422
+    listed = client.get(
+        f"/api/applications?position_id={position_id}", headers=hr["headers"]
+    ).json()
+    assert [a["candidate_id"] for a in listed] == [candidate_id]
+
+
+def test_referral_requires_a_referrer(client, hr, migrated_engine):
+    candidate_id, position_id = _candidate(migrated_engine), _position(client, hr)
+    assert _apply(client, hr, candidate_id, position_id).status_code == 201
+
+    assert (
+        _apply(client, hr, candidate_id, position_id, source="referral").status_code
+        == 422
+    )
+    blank = _apply(
+        client, hr, candidate_id, position_id, source="referral", referrer="   "
+    )
+    assert blank.status_code == 422
+
+    ok = _created(
+        client,
+        hr,
+        _candidate(migrated_engine),
+        position_id,
+        source="referral",
+        referrer="Grace",
+    )
+    assert ok["referrer"] == "Grace"
+
+
+def test_referrer_is_rejected_unless_source_is_referral(client, hr, migrated_engine):
+    candidate_id, position_id = _candidate(migrated_engine), _position(client, hr)
+    assert _apply(client, hr, candidate_id, position_id).status_code == 201
+
+    r = _apply(
+        client,
+        hr,
+        _candidate(migrated_engine),
+        position_id,
+        source="linkedin",
+        referrer="Grace",
+    )
+
+    assert r.status_code == 422
+
+
+def test_protected_routes_require_a_token(client, hr, migrated_engine):
+    _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    assert client.get("/api/applications").status_code == 401
+    assert client.get("/api/applications", headers=hr["headers"]).status_code == 200
+
+
+# List and get
+
+
+def test_list_filters_by_position_and_stage(client, hr, migrated_engine):
+    position_a, position_b = _position(client, hr), _position(client, hr)
+    in_a = _created(client, hr, _candidate(migrated_engine), position_a)
+    _created(client, hr, _candidate(migrated_engine), position_b)
+    rejected = _created(client, hr, _candidate(migrated_engine), position_a)
+    assert _move(client, hr, rejected["id"], "rejected").status_code == 200
+
+    by_position = client.get(
+        f"/api/applications?position_id={position_a}", headers=hr["headers"]
+    ).json()
+    by_stage = client.get(
+        f"/api/applications?position_id={position_a}&stage=new", headers=hr["headers"]
+    ).json()
+
+    assert sorted(a["id"] for a in by_position) == sorted([in_a["id"], rejected["id"]])
+    assert [a["id"] for a in by_stage] == [in_a["id"]]
+
+
+def test_get_by_id_returns_the_application_or_404(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    found = client.get(f"/api/applications/{app['id']}", headers=hr["headers"])
+
+    assert found.status_code == 200
+    assert found.json()["id"] == app["id"]
+    assert (
+        client.get("/api/applications/999999999", headers=hr["headers"]).status_code
+        == 404
+    )
+
+
+def test_unknown_stage_filter_returns_422(client, hr):
+    assert (
+        client.get(
+            "/api/applications?stage=hired-ish", headers=hr["headers"]
+        ).status_code
+        == 422
+    )
+
+
+# Stage transitions
+
+
+@pytest.mark.parametrize(
+    "to_stage",
+    ["scored", "below_threshold", "shortlisted", "interview", "offer", "hired"],
+)
+def test_new_only_moves_to_rejected(client, hr, migrated_engine, to_stage):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    assert _move(client, hr, app["id"], to_stage).status_code == 422
+    assert _move(client, hr, app["id"], "rejected").status_code == 200
+
+
+@pytest.mark.parametrize("from_stage", PIPELINE_STAGES)
+def test_any_pipeline_stage_moves_to_rejected(client, hr, migrated_engine, from_stage):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], from_stage)
+
+    r = _move(client, hr, app["id"], "rejected")
+
+    assert r.status_code == 200
+    assert r.json()["stage"] == "rejected"
+
+
+def test_forward_chain_moves_one_step_at_a_time(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], "scored")
+
+    stages = []
+    for to_stage in ["shortlisted", "interview", "offer", "hired"]:
+        r = _move(client, hr, app["id"], to_stage)
+        assert r.status_code == 200, r.text
+        stages.append(r.json()["stage"])
+
+    assert stages == ["shortlisted", "interview", "offer", "hired"]
+
+
+@pytest.mark.parametrize(
+    "from_stage, to_stage",
+    [
+        ("scored", "interview"),
+        ("scored", "scored"),
+        ("shortlisted", "scored"),
+        ("hired", "offer"),
+        ("scored", "below_threshold"),
+    ],
+)
+def test_skipping_repeating_or_going_back_is_rejected(
+    client, hr, migrated_engine, from_stage, to_stage
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], from_stage)
+
+    r = _move(client, hr, app["id"], to_stage, reason="HR override")
+
+    assert r.status_code == 422
+    assert (
+        client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()[
+            "stage"
+        ]
+        == from_stage
+    )
+
+
+def test_rejected_is_terminal(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    assert _move(client, hr, app["id"], "rejected").status_code == 200
+
+    for to_stage in ["new", "shortlisted", "rejected"]:
+        assert _move(client, hr, app["id"], to_stage, reason="again").status_code == 422
+
+
+def test_below_threshold_to_shortlisted_requires_a_reason(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], "below_threshold")
+
+    assert _move(client, hr, app["id"], "shortlisted").status_code == 422
+    assert _move(client, hr, app["id"], "shortlisted", reason="   ").status_code == 422
+
+    r = _move(client, hr, app["id"], "shortlisted", reason="strong referral")
+
+    assert r.status_code == 200
+    assert r.json()["stage"] == "shortlisted"
+
+
+def test_below_threshold_only_overrides_to_shortlisted(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], "below_threshold")
+
+    assert (
+        _move(client, hr, app["id"], "interview", reason="override").status_code == 422
+    )
+
+
+def test_successful_move_writes_one_event_with_from_to_user_and_reason(
+    client, hr, migrated_engine
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], "below_threshold")
+
+    assert (
+        _move(
+            client, hr, app["id"], "shortlisted", reason="strong referral"
+        ).status_code
+        == 200
+    )
+
+    assert _events(migrated_engine, app["id"]) == [
+        (None, "new", hr["id"], None),
+        ("below_threshold", "shortlisted", hr["id"], "strong referral"),
+    ]
+
+
+def test_failed_transition_writes_no_event_and_keeps_the_stage(
+    client, hr, migrated_engine
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    assert _move(client, hr, app["id"], "shortlisted").status_code == 422
+
+    assert _events(migrated_engine, app["id"]) == [(None, "new", hr["id"], None)]
+    assert (
+        client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()[
+            "stage"
+        ]
+        == "new"
+    )
+
+
+def test_move_on_unknown_application_returns_404(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    assert _move(client, hr, app["id"], "rejected").status_code == 200
+
+    assert _move(client, hr, 999999999, "rejected").status_code == 404
+
+
+# Append-only stage_event
+
+
+def test_applications_and_events_cannot_be_updated_or_deleted(
+    client, hr, migrated_engine
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    path = f"/api/applications/{app['id']}"
+    assert client.get(path, headers=hr["headers"]).status_code == 200
+
+    for method in ["put", "patch", "delete"]:
+        assert getattr(client, method)(path, headers=hr["headers"]).status_code == 405
+    assert client.delete(f"{path}/stage", headers=hr["headers"]).status_code == 405
+    assert (
+        client.put(
+            f"{path}/stage", json={"to_stage": "rejected"}, headers=hr["headers"]
+        ).status_code
+        == 405
+    )
