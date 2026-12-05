@@ -3,10 +3,10 @@ import uuid
 
 import boto3
 import pytest
-from app.storage import BlobStorage
 from botocore.config import Config
 
 from app.config import Settings
+from app.storage import BlobStorage
 
 
 @pytest.fixture(scope="session")

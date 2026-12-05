@@ -1,9 +1,10 @@
-import app.models  # noqa: F401  (registers the tables on Base.metadata)
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from app.db import Base
 from sqlalchemy import inspect, text
+
+import app.models  # noqa: F401  (registers the tables on Base.metadata)
+from app.db import Base
 
 TABLES = {"user", "candidate", "position", "application", "stage_event"}
 

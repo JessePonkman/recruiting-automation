@@ -1,8 +1,8 @@
 import pytest
-from app.storage import BlobStorage, NotFound
 from botocore.exceptions import ClientError
 
 from app.config import Settings
+from app.storage import BlobStorage, NotFound
 
 
 class FakeS3:
