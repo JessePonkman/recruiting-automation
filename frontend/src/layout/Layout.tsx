@@ -1,0 +1,21 @@
+import { NavLink, Outlet } from "react-router";
+import { useAuth } from "../auth/AuthProvider";
+
+export function Layout() {
+  const { logout } = useAuth();
+  return (
+    <>
+      <header>
+        <nav aria-label="Main">
+          <NavLink to="/positions">Positions</NavLink> <NavLink to="/candidates">Candidates</NavLink>
+        </nav>
+        <button type="button" onClick={logout}>
+          Log out
+        </button>
+      </header>
+      <main>
+        <Outlet />
+      </main>
+    </>
+  );
+}

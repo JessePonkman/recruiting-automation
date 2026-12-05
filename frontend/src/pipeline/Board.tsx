@@ -1,0 +1,71 @@
+import { useState } from "react";
+import { STAGES, type Application, type Stage } from "../api/applications";
+import { MoveReasonForm } from "./MoveReasonForm";
+
+export const STAGE_LABELS: Record<Stage, string> = {
+  new: "New",
+  scored: "Scored",
+  below_threshold: "Below threshold",
+  shortlisted: "Shortlisted",
+  interview: "Interview",
+  offer: "Offer",
+  hired: "Hired",
+  rejected: "Rejected",
+};
+
+interface Props {
+  applications: Application[];
+  names: Record<number, string>;
+  onMove: (application: Application, to: Stage, reason?: string) => void;
+}
+
+// One column per stage. Moving out of below_threshold asks for a reason first (HR override).
+export function Board({ applications, names, onMove }: Props) {
+  const [pending, setPending] = useState<{ application: Application; to: Stage } | null>(null);
+
+  function choose(application: Application, to: Stage) {
+    if (application.stage === "below_threshold") setPending({ application, to });
+    else onMove(application, to);
+  }
+
+  return (
+    <div>
+      {STAGES.map((stage) => (
+        <section key={stage} aria-label={STAGE_LABELS[stage]}>
+          <h2>{STAGE_LABELS[stage]}</h2>
+          {applications
+            .filter((a) => a.stage === stage)
+            .map((application) => {
+              const name = names[application.candidate_id] ?? "Loading...";
+              return (
+                <article key={application.id}>
+                  <strong>{name}</strong> <span>{application.source}</span> <span>{application.scoring_status}</span>
+                  <select
+                    aria-label={`Move ${name}`}
+                    value=""
+                    onChange={(event) => choose(application, event.target.value as Stage)}
+                  >
+                    <option value="">Move to...</option>
+                    {STAGES.filter((s) => s !== stage).map((s) => (
+                      <option key={s} value={s}>
+                        {STAGE_LABELS[s]}
+                      </option>
+                    ))}
+                  </select>
+                  {pending?.application.id === application.id && (
+                    <MoveReasonForm
+                      onConfirm={(reason) => {
+                        onMove(application, pending.to, reason);
+                        setPending(null);
+                      }}
+                      onCancel={() => setPending(null)}
+                    />
+                  )}
+                </article>
+              );
+            })}
+        </section>
+      ))}
+    </div>
+  );
+}

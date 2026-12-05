@@ -1,3 +1,4 @@
+import secrets
 import uuid
 from datetime import UTC, datetime
 
@@ -20,6 +21,11 @@ PIPELINE_STAGES = [
     "offer",
     "hired",
 ]
+
+
+@pytest.fixture(autouse=True)
+def jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(32))
 
 
 @pytest.fixture

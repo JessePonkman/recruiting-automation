@@ -350,9 +350,81 @@ def test_cv_endpoint_for_unknown_candidate_is_404(client, auth):
         ("get", "/api/candidates"),
         ("get", "/api/candidates/1"),
         ("get", "/api/candidates/1/cv"),
+        ("post", "/api/candidates/bulk"),
     ],
 )
 def test_endpoints_reject_missing_token(client, method, path):
     r = getattr(client, method)(path)
 
     assert r.status_code == 401
+
+
+# T06 bulk upload: POST /api/candidates/bulk, one result per file.
+
+
+def upload_bulk(client, auth, files: list[tuple[str, bytes]]):
+    return client.post(
+        "/api/candidates/bulk",
+        headers=auth,
+        files=[
+            ("cv", (name, content, "application/octet-stream"))
+            for name, content in files
+        ],
+    )
+
+
+def test_bulk_reports_created_duplicate_and_error_in_input_order(
+    client, auth, blobs, db
+):
+    known = unique_pdf()
+    existing = upload(client, auth, content=known).json()["id"]
+    fresh = unique_pdf()
+
+    r = upload_bulk(
+        client,
+        auth,
+        [("new.pdf", fresh), ("again.pdf", known), ("notes.pdf", b"plain text")],
+    )
+
+    assert r.status_code == 200
+    results = r.json()["results"]
+    assert [item["status"] for item in results] == ["created", "duplicate", "error"]
+    assert results[1]["candidate_id"] == existing
+    assert blobs[db.get(Candidate, results[0]["candidate_id"]).cv_blob_key] == fresh
+    assert results[2]["reason"]
+
+
+def test_bulk_duplicate_of_a_file_earlier_in_the_same_batch(client, auth):
+    content = unique_pdf()
+
+    r = upload_bulk(client, auth, [("a.pdf", content), ("b.pdf", content)])
+
+    results = r.json()["results"]
+    assert [item["status"] for item in results] == ["created", "duplicate"]
+    assert results[1]["candidate_id"] == results[0]["candidate_id"]
+
+
+def test_bulk_bad_file_does_not_stop_later_files(client, auth):
+    r = upload_bulk(client, auth, [("empty.pdf", b""), ("ok.pdf", unique_pdf())])
+
+    assert r.status_code == 200
+    assert [item["status"] for item in r.json()["results"]] == ["error", "created"]
+
+
+def test_bulk_accepts_exactly_50_files(client, auth, db):
+    files = [(f"cv-{i}.pdf", unique_pdf()) for i in range(50)]
+
+    r = upload_bulk(client, auth, files)
+
+    assert r.status_code == 200
+    assert len(r.json()["results"]) == 50
+
+
+def test_bulk_rejects_more_than_50_files_and_creates_nothing(client, auth, db):
+    before = candidate_count(db)
+    files = [(f"cv-{i}.pdf", unique_pdf()) for i in range(51)]
+
+    r = upload_bulk(client, auth, files)
+
+    assert r.status_code == 413
+    assert candidate_count(db) == before
