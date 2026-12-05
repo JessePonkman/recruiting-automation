@@ -21,6 +21,7 @@ from app.storage import BlobStorage
 router = protected
 
 MAX_CV_BYTES = 10 * 1024 * 1024
+MAX_BULK_FILES = 50
 PRESIGNED_TTL_SECONDS = 300
 CONTENT_TYPES = {
     "pdf": "application/pdf",
@@ -85,34 +86,47 @@ def _get_or_404(db: Session, candidate_id: int) -> Candidate:
     return candidate
 
 
-@router.post("/candidates", status_code=201)
-def create_candidate(
-    cv: Annotated[UploadFile, File()],
-    db: Annotated[Session, Depends(get_db)],
-    storage: Annotated[BlobStorage, Depends(get_storage)],
-    full_name: Annotated[str, Form()] = "",
-    email: Annotated[str, Form()] = "",
-    phone: Annotated[str, Form()] = "",
-    linkedin_url: Annotated[str, Form()] = "",
-):
+class CvRejected(Exception):
+    """A file that cannot become a candidate."""
+
+    def __init__(self, status_code: int, reason: str):
+        super().__init__(reason)
+        self.status_code = status_code
+        self.reason = reason
+
+
+class DuplicateCv(Exception):
+    """The file or its email/LinkedIn already belongs to this candidate."""
+
+    def __init__(self, candidate_id: int):
+        super().__init__(candidate_id)
+        self.candidate_id = candidate_id
+
+
+def store_cv(
+    db: Session,
+    storage: BlobStorage,
+    cv: UploadFile,
+    full_name: str = "",
+    email: str = "",
+    phone: str = "",
+    linkedin_url: str = "",
+) -> Candidate:
     data = cv.file.read(MAX_CV_BYTES + 1)
     if not data:
-        raise HTTPException(status_code=422, detail="CV file is empty")
+        raise CvRejected(422, "CV file is empty")
     if len(data) > MAX_CV_BYTES:
-        raise HTTPException(status_code=413, detail="CV file exceeds 10 MB")
+        raise CvRejected(413, "CV file exceeds 10 MB")
     kind = detect_kind(data)
     if kind is None:
-        raise HTTPException(status_code=415, detail="CV must be a PDF or DOCX file")
+        raise CvRejected(415, "CV must be a PDF or DOCX file")
 
     sha256 = hashlib.sha256(data).hexdigest()
     email_norm = normalize_email(email) or None
     linkedin_norm = normalize_linkedin(linkedin_url) or None
     existing = _find_duplicate(db, sha256, email_norm, linkedin_norm)
     if existing is not None:
-        raise HTTPException(
-            status_code=409,
-            detail={"message": "Candidate already exists", "candidate_id": existing.id},
-        )
+        raise DuplicateCv(existing.id)
 
     key = f"cv/{sha256}.{kind}"
     storage.put(key, data, CONTENT_TYPES[kind])
@@ -128,7 +142,69 @@ def create_candidate(
     )
     db.add(candidate)
     db.commit()
+    return candidate
+
+
+@router.post("/candidates", status_code=201)
+def create_candidate(
+    cv: Annotated[UploadFile, File()],
+    db: Annotated[Session, Depends(get_db)],
+    storage: Annotated[BlobStorage, Depends(get_storage)],
+    full_name: Annotated[str, Form()] = "",
+    email: Annotated[str, Form()] = "",
+    phone: Annotated[str, Form()] = "",
+    linkedin_url: Annotated[str, Form()] = "",
+):
+    try:
+        candidate = store_cv(db, storage, cv, full_name, email, phone, linkedin_url)
+    except CvRejected as e:
+        raise HTTPException(status_code=e.status_code, detail=e.reason)
+    except DuplicateCv as e:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Candidate already exists",
+                "candidate_id": e.candidate_id,
+            },
+        )
     return _candidate_json(candidate)
+
+
+@router.post("/candidates/bulk")
+def bulk_create_candidates(
+    cvs: Annotated[list[UploadFile], File(alias="cv")],
+    db: Annotated[Session, Depends(get_db)],
+    storage: Annotated[BlobStorage, Depends(get_storage)],
+):
+    if len(cvs) > MAX_BULK_FILES:
+        raise HTTPException(
+            status_code=413, detail=f"At most {MAX_BULK_FILES} files per batch"
+        )
+    results = []
+    for cv in cvs:
+        try:
+            candidate = store_cv(db, storage, cv)
+        except CvRejected as e:
+            results.append(
+                {"filename": cv.filename, "status": "error", "reason": e.reason}
+            )
+        except DuplicateCv as e:
+            results.append(
+                {
+                    "filename": cv.filename,
+                    "status": "duplicate",
+                    "candidate_id": e.candidate_id,
+                }
+            )
+        else:
+            results.append(
+                {
+                    "filename": cv.filename,
+                    "status": "created",
+                    "candidate_id": candidate.id,
+                }
+            )
+    return {"results": results}
 
 
 @router.get("/candidates")
