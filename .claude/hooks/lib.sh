@@ -27,3 +27,18 @@ task_dir() {
 }
 # note <text...>: append a timestamped line to the active task's progress.md (no-op without a task dir).
 note() { local d; d=$(task_dir); [ -n "$d" ] && printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*" >> "${d}progress.md"; return 0; }
+# last_message: the agent's final reply. Uses .last_assistant_message when the payload has it; newer Claude Code omits it
+# from SubagentStop, so fall back to the last assistant text in .agent_transcript_path (a background agent's final reply
+# is the `message` input of its SubagentHandback tool call). Non-JSON transcript lines are skipped.
+last_message() {
+  local m t
+  m=$(jq -r '.last_assistant_message // empty' <<<"$input")
+  t=$(jq -r '.agent_transcript_path // empty' <<<"$input")
+  if [ -z "$m" ] && [ -f "$t" ]; then
+    m=$(jq -Rrn '[inputs | fromjson? | select(.type=="assistant") | (.message.content // [])
+      | if type=="string" then . else (.[] | if .type=="text" then .text
+          elif .type=="tool_use" and .name=="SubagentHandback" then .input.message else empty end) end
+      | select(type=="string" and length>0)] | last // empty' "$t" 2>/dev/null)
+  fi
+  printf '%s' "$m"
+}

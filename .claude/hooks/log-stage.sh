@@ -13,5 +13,5 @@ if [ -f "$t" ]; then
     | ([.[]|select(.timestamp!=null)|.timestamp|sub("\\.[0-9]+";"")|fromdateiso8601]) as $ts
     | "\(($tok/1000*10|round)/10)k tok, \($tools) tools, \((($ts|max)-($ts|min))//0)s"' "$t" 2>/dev/null || echo "? tok, ? tools, ?s")
 fi
-v=$(jq -r '.last_assistant_message // empty' <<<"$input" | grep -m1 -iE '^verdict:' | sed 's/^[Vv]erdict: *//')
+v=$(last_message | grep -m1 -iE '^verdict:' | sed 's/^[Vv]erdict: *//')
 note "$a | $stats${v:+ | verdict: $v}"
