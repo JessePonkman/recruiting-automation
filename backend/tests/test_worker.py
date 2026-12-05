@@ -18,6 +18,10 @@ class SlowMessages(FakeMessages):
         return super().create(**kwargs)
 
 
+# Fails the threshold, so scoring makes exactly one LLM call (no highlights call).
+FAILS_THRESHOLD = {"threshold": 100}
+
+
 def _scored_events(engine, application_id):
     with Session(engine) as session:
         return session.scalars(
@@ -29,7 +33,7 @@ def _scored_events(engine, application_id):
 
 
 def test_once_drains_every_pending_application_then_exits_zero(migrated_engine):
-    seeded = [seed(migrated_engine) for _ in range(3)]
+    seeded = [seed(migrated_engine, scoring_config=FAILS_THRESHOLD) for _ in range(3)]
     storage = seeded[0][1]
     for _, other_storage in seeded:
         storage.blobs.update(other_storage.blobs)
@@ -66,7 +70,9 @@ def test_worker_scores_a_pending_new_application(migrated_engine):
 
 def test_concurrent_workers_score_each_application_exactly_once(migrated_engine):
     count = 12
-    seeded = [seed(migrated_engine) for _ in range(count)]
+    seeded = [
+        seed(migrated_engine, scoring_config=FAILS_THRESHOLD) for _ in range(count)
+    ]
     storage = seeded[0][1]
     for _, other_storage in seeded:
         storage.blobs.update(other_storage.blobs)
