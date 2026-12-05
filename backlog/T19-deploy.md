@@ -10,3 +10,4 @@ Acceptance criteria
 2. CI runs lint and tests on pull requests.
 3. DEPLOY.md lists every env var and states the free-tier limits to re-verify (cold starts, storage caps).
 Out of scope: actually provisioning accounts (done by a human).
+Note: the R2 bucket needs a CORS rule allowing the frontend origin for the CV viewer's presigned-URL redirect.

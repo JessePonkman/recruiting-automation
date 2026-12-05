@@ -55,6 +55,7 @@ Failing flags `below_threshold`, never deletes. HR can override with a reason (l
 | T16 UI positions/candidates | T15, T07, T06 |
 | T17 UI pipeline | T16, T08 |
 | T18 UI application detail | T17, T14 |
+| T22 pre-deploy hardening | T09, T13, T14 |
 | T19 deploy | all |
 
 ## Waves (earliest start)
