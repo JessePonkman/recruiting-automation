@@ -60,6 +60,11 @@ class ImapMailbox:
             uid = raw_uid.decode()
             # BODY.PEEK so fetching does not mark the message read; mark_read does that on purpose.
             _, fetched = self._conn.uid("FETCH", uid, "(BODY.PEEK[])")
+            if not fetched or not isinstance(fetched[0], tuple):
+                logging.getLogger(__name__).warning(
+                    "message uid %s vanished before fetch; skipping", uid
+                )
+                continue
             yield MailItem(uid=uid, raw=fetched[0][1])
 
     def mark_read(self, uid: str) -> None:
