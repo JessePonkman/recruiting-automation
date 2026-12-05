@@ -18,7 +18,7 @@ services:
       retries: 10
 
   minio:
-    image: quay.io/minio/minio
+    image: cgr.dev/chainguard/minio
     command: server /data --console-address :9001
     ports:
       - "9000:9000"

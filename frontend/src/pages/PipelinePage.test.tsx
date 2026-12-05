@@ -1,0 +1,224 @@
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type ApiCall, type ApiReply, renderAppAt, stubApi } from "../test/fakeApi";
+
+const position = {
+  id: 3,
+  title: "Backend Engineer",
+  jd_text: "Python",
+  values_profile: "",
+  status: "open",
+  scoring_config: { weights: { hard: 0.5, soft: 0.2, cultural: 0.3 }, hard_floor: 50, threshold: 65 },
+};
+
+const people = {
+  1: { id: 1, full_name: "Ada Lovelace", email: null, phone: "", linkedin_url: null, cv_sha256: "a", cv_uploaded_at: "2026-01-01T00:00:00Z" },
+  2: { id: 2, full_name: "Grace Hopper", email: null, phone: "", linkedin_url: null, cv_sha256: "b", cv_uploaded_at: "2026-01-01T00:00:00Z" },
+};
+
+function application(overrides: Record<string, unknown>) {
+  return {
+    id: 1,
+    candidate_id: 1,
+    position_id: 3,
+    source: "linkedin",
+    referrer: null,
+    stage: "new",
+    scoring_status: "done",
+    ...overrides,
+  };
+}
+
+type Routes = Record<string, (call: ApiCall) => ApiReply>;
+
+// Routes are keyed "METHOD /path". Anything unstubbed is a 404 so a missing route fails loudly.
+function stubRoutes(routes: Routes) {
+  stubApi((call) => {
+    const handler = routes[`${call.method} ${call.path}`];
+    return handler ? handler(call) : { status: 404, body: { detail: `not stubbed: ${call.method} ${call.path}` } };
+  });
+}
+
+function baseRoutes(applications: unknown[]): Routes {
+  return {
+    "GET /api/positions/3": () => ({ body: position }),
+    "GET /api/applications": () => ({ body: applications }),
+    "GET /api/candidates/1": () => ({ body: people[1] }),
+    "GET /api/candidates/2": () => ({ body: people[2] }),
+  };
+}
+
+function column(name: string) {
+  return screen.getByRole("region", { name });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("pipeline board", () => {
+  it("shows one column per stage, with each application as a card in its stage", async () => {
+    stubRoutes({
+      ...baseRoutes([
+        application({ id: 1, stage: "new" }),
+        application({ id: 2, candidate_id: 2, stage: "below_threshold", source: "referral", referrer: "Jane", scoring_status: "failed" }),
+      ]),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    expect(await within(await screen.findByRole("region", { name: "New" })).findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(within(column("New")).getByText("linkedin")).toBeInTheDocument();
+    expect(within(column("New")).getByText("done")).toBeInTheDocument();
+    expect(within(column("Below threshold")).getByText("Grace Hopper")).toBeInTheDocument();
+    expect(within(column("Below threshold")).getByText("failed")).toBeInTheDocument();
+    expect(screen.getAllByRole("region")).toHaveLength(8);
+  });
+
+  it("moves a card to the new column when the API accepts the move", async () => {
+    stubRoutes({
+      ...baseRoutes([application({ id: 1, stage: "scored" })]),
+      "POST /api/applications/1/stage": () => ({ body: application({ id: 1, stage: "shortlisted" }) }),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.selectOptions(await screen.findByLabelText("Move Ada Lovelace"), "Shortlisted");
+
+    expect(await within(column("Shortlisted")).findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(column("Scored")).not.toHaveTextContent("Ada Lovelace");
+  });
+
+  it("reverts an illegal move to its column and shows the API's explanation", async () => {
+    const moves: unknown[] = [];
+    stubRoutes({
+      ...baseRoutes([application({ id: 1, stage: "new" })]),
+      "POST /api/applications/1/stage": (call) => {
+        moves.push(call.body);
+        return { status: 422, body: { detail: "Cannot move from new to hired" } };
+      },
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.selectOptions(await screen.findByLabelText("Move Ada Lovelace"), "Hired");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot move from new to hired");
+    expect(within(column("New")).getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(column("Hired")).not.toHaveTextContent("Ada Lovelace");
+    expect(moves).toEqual([{ to_stage: "hired" }]);
+  });
+
+  it("asks for a reason before overriding a below_threshold application, and sends it", async () => {
+    const moves: unknown[] = [];
+    stubRoutes({
+      ...baseRoutes([application({ id: 2, candidate_id: 2, stage: "below_threshold" })]),
+      "POST /api/applications/2/stage": (call) => {
+        moves.push(call.body);
+        return { body: application({ id: 2, candidate_id: 2, stage: "shortlisted" }) };
+      },
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.selectOptions(await screen.findByLabelText("Move Grace Hopper"), "Shortlisted");
+
+    const confirm = screen.getByRole("button", { name: "Confirm move" });
+    expect(confirm).toBeDisabled();
+    expect(moves).toEqual([]);
+
+    await userEvent.type(screen.getByLabelText("Reason"), "Strong referral from the CTO");
+    await userEvent.click(confirm);
+
+    expect(moves).toEqual([{ to_stage: "shortlisted", reason: "Strong referral from the CTO" }]);
+    expect(await within(column("Shortlisted")).findByText("Grace Hopper")).toBeInTheDocument();
+  });
+
+  it("cancelling the reason prompt leaves the card in place and sends nothing", async () => {
+    const moves: unknown[] = [];
+    stubRoutes({
+      ...baseRoutes([application({ id: 2, candidate_id: 2, stage: "below_threshold" })]),
+      "POST /api/applications/2/stage": (call) => {
+        moves.push(call.body);
+        return { body: {} };
+      },
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.selectOptions(await screen.findByLabelText("Move Grace Hopper"), "Rejected");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(within(column("Below threshold")).getByText("Grace Hopper")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+    expect(moves).toEqual([]);
+  });
+});
+
+describe("scoring status polling", () => {
+  it("re-fetches applications while one is pending, and stops once none are", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let listings = 0;
+    stubRoutes({
+      ...baseRoutes([]),
+      "GET /api/applications": () => {
+        listings += 1;
+        return { body: [application({ id: 1, scoring_status: listings < 2 ? "pending" : "done" })] };
+      },
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    expect(await screen.findByText("pending")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+
+    expect(await screen.findByText("done")).toBeInTheDocument();
+    const settled = listings;
+    await act(() => vi.advanceTimersByTimeAsync(9000));
+    expect(listings).toBe(settled);
+  });
+});
+
+describe("add candidate dialog", () => {
+  it("adds a candidate from a referral, with the referrer, and shows the new card", async () => {
+    const created: unknown[] = [];
+    stubRoutes({
+      ...baseRoutes([]),
+      "GET /api/candidates": () => ({ body: { items: [people[1]], total: 1, limit: 100, offset: 0 } }),
+      "POST /api/applications": (call) => {
+        created.push(call.body);
+        return { status: 201, body: application({ id: 5, candidate_id: 1, source: "referral", referrer: "Jane" }) };
+      },
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add candidate" }));
+    const dialog = screen.getByRole("dialog", { name: "Add candidate" });
+    await userEvent.selectOptions(await within(dialog).findByLabelText("Candidate"), "Ada Lovelace");
+    expect(within(dialog).queryByLabelText("Referrer")).not.toBeInTheDocument();
+    await userEvent.selectOptions(within(dialog).getByLabelText("Source"), "Referral");
+    await userEvent.type(within(dialog).getByLabelText("Referrer"), "Jane");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+
+    expect(created).toEqual([{ candidate_id: 1, position_id: 3, source: "referral", referrer: "Jane" }]);
+    expect(await within(column("New")).findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows the API's error in the dialog and keeps it open", async () => {
+    stubRoutes({
+      ...baseRoutes([]),
+      "GET /api/candidates": () => ({ body: { items: [people[1]], total: 1, limit: 100, offset: 0 } }),
+      "POST /api/applications": () => ({
+        status: 409,
+        body: { detail: "Application already exists for this candidate and position" },
+      }),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add candidate" }));
+    const dialog = screen.getByRole("dialog", { name: "Add candidate" });
+    await userEvent.selectOptions(await within(dialog).findByLabelText("Candidate"), "Ada Lovelace");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Application already exists for this candidate and position",
+    );
+    expect(screen.getByRole("dialog", { name: "Add candidate" })).toBeInTheDocument();
+  });
+});
