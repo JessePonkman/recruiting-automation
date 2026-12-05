@@ -56,6 +56,8 @@ Failing flags `below_threshold`, never deletes. HR can override with a reason (l
 | T17 UI pipeline | T16, T08 |
 | T18 UI application detail | T17, T14 |
 | T19 deploy | all |
+| T20 stuck scoring reset | T13 |
+| T21 application detail API | T14 |
 
 ## Waves (earliest start)
 1. T01
@@ -66,7 +68,7 @@ Failing flags `below_threshold`, never deletes. HR can override with a reason (l
 6. T11, T16
 7. T12, T17
 8. T13, T14
-9. T18
+9. T18, T20, T21
 10. T19
 
 Critical path: T01 > T02 > T03 > T05 > T08 > T11 > T12 > T14 > T18 > T19.
