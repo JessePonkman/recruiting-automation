@@ -3,6 +3,7 @@ from pathlib import Path
 
 import docx
 import pytest
+
 from app.cv_text import NoTextError, extract_text
 
 FIXTURES = Path(__file__).parent / "fixtures"

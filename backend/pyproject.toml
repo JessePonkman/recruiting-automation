@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "recruiting-automation-backend"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["fastapi", "uvicorn[standard]", "pydantic-settings", "boto3", "anthropic", "pypdf", "python-docx"]
+dependencies = ["fastapi", "uvicorn[standard]", "pydantic-settings", "sqlalchemy>=2", "alembic", "psycopg[binary]", "boto3", "anthropic", "pypdf", "python-docx"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "httpx"]
