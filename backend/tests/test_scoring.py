@@ -62,7 +62,13 @@ class FakeStorage:
         return self.blobs[key]
 
 
-def seed(engine, *, cv="cv_sample.pdf", values_profile="Takes ownership of incidents."):
+def seed(
+    engine,
+    *,
+    cv="cv_sample.pdf",
+    values_profile="Takes ownership of incidents.",
+    scoring_config=None,
+):
     """Creates candidate, position and a new application; returns (application_id, storage)."""
     digest = uuid.uuid4().hex + uuid.uuid4().hex
     blob_key = f"cv/{digest}.pdf"
@@ -81,7 +87,7 @@ def seed(engine, *, cv="cv_sample.pdf", values_profile="Takes ownership of incid
             jd_text="Build reliable Python services with PostgreSQL.",
             values_profile=values_profile,
             status="open",
-            scoring_config={},
+            scoring_config=scoring_config or {},
         )
         session.add_all([candidate, position])
         session.flush()
@@ -250,3 +256,72 @@ def test_empty_values_profile_nulls_cultural_with_no_values_profile_rationale(
 def test_unknown_application_raises_lookup_error(migrated_engine):
     with pytest.raises(LookupError):
         run(migrated_engine, 987654321, FakeStorage({}), FakeClient())
+
+
+def threshold_config(threshold=65, hard_floor=50):
+    return {
+        "weights": {"hard": 0.5, "soft": 0.2, "cultural": 0.3},
+        "hard_floor": hard_floor,
+        "threshold": threshold,
+    }
+
+
+def stage_events(engine, application_id):
+    with Session(engine) as session:
+        events = session.scalars(
+            select(StageEvent)
+            .where(StageEvent.application_id == application_id)
+            .order_by(StageEvent.id)
+        ).all()
+    return [(e.from_stage, e.to_stage, e.by_user_id) for e in events]
+
+
+def test_failing_candidate_ends_below_threshold_with_a_system_event(migrated_engine):
+    application_id, storage = seed(
+        migrated_engine, scoring_config=threshold_config(threshold=80)
+    )
+
+    run(migrated_engine, application_id, storage, FakeClient(GOOD_SCORES))
+
+    application = reload(migrated_engine, application_id)
+    assert application.passed is False
+    assert application.weighted_score == pytest.approx(65.0)
+    assert application.stage == "below_threshold"
+    assert stage_events(migrated_engine, application_id) == [
+        ("new", "scored", None),
+        ("scored", "below_threshold", None),
+    ]
+
+
+def test_passing_candidate_stays_scored_with_no_threshold_event(migrated_engine):
+    application_id, storage = seed(migrated_engine)
+
+    run(migrated_engine, application_id, storage, FakeClient(GOOD_SCORES))
+
+    application = reload(migrated_engine, application_id)
+    assert application.passed is True
+    assert application.weighted_score == pytest.approx(65.0)
+    assert application.stage == "scored"
+    assert stage_events(migrated_engine, application_id) == [("new", "scored", None)]
+
+
+def test_hard_below_floor_fails_even_when_weighted_mean_passes(migrated_engine):
+    application_id, storage = seed(migrated_engine)
+    weak_hard = {**GOOD_SCORES, "hard": plane(40), "soft": plane(100)}
+
+    run(migrated_engine, application_id, storage, FakeClient(weak_hard))
+
+    application = reload(migrated_engine, application_id)
+    assert application.passed is False
+    assert application.stage == "below_threshold"
+
+
+def test_null_cultural_renormalizes_before_the_threshold_check(migrated_engine):
+    application_id, storage = seed(migrated_engine, values_profile="")
+
+    run(migrated_engine, application_id, storage, FakeClient(GOOD_SCORES))
+
+    application = reload(migrated_engine, application_id)
+    assert application.weighted_score == pytest.approx(47 / 0.7, abs=1e-5)
+    assert application.passed is True
+    assert application.stage == "scored"
