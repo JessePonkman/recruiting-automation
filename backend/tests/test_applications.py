@@ -516,7 +516,10 @@ def test_stage_move_blocked_behind_a_row_lock_rechecks_the_committed_stage(
         thread.start()
         try:
             deadline = time.monotonic() + 15
-            with migrated_engine.connect() as probe:
+            # AUTOCOMMIT: inside one transaction pg_stat_activity is a cached snapshot
+            with migrated_engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as probe:
                 while not probe.execute(
                     text(
                         "SELECT 1 FROM pg_stat_activity "
