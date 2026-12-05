@@ -9,6 +9,16 @@ class Settings(BaseSettings):
     S3_ACCESS_KEY: str = "minioadmin"
     S3_SECRET_KEY: str = "minioadmin"
     S3_BUCKET: str = "recruiting"
+    S3_REGION: str = "us-east-1"
+    # dev only: create S3_BUCKET if missing (BlobStorage.ensure_bucket)
+    S3_CREATE_BUCKET: bool = False
     ANTHROPIC_API_KEY: str = ""
+    LLM_MODEL: str = ""
     JWT_SECRET: str = ""
+    JWT_EXPIRE_MINUTES: int = 60
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
+    # email ingestion (app passwords only); secrets come from the environment, never from code
+    IMAP_HOST: str = ""
+    IMAP_USER: str = ""
+    IMAP_PASSWORD: str = ""
+    IMAP_FOLDER: str = "INBOX"
