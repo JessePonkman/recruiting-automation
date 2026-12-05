@@ -33,6 +33,14 @@ describe("positions list", () => {
     expect(screen.getByText("Data Analyst")).toBeInTheDocument();
   });
 
+  it("links each position to its pipeline board", async () => {
+    stubApi(() => ({ body: positions }));
+    renderAppAt("/positions");
+
+    const row = (await screen.findByText("Backend Engineer")).closest("tr")!;
+    expect(within(row).getByRole("link", { name: "Pipeline" })).toHaveAttribute("href", "/positions/3/pipeline");
+  });
+
   it("opens the create form from the New position link", async () => {
     stubApi(() => ({ body: [] }));
     renderAppAt("/positions");

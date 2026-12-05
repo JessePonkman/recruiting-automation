@@ -26,6 +26,8 @@ export type UploadResult = { filename: string | null } & (
 export const listCandidates = (q: string) =>
   request<CandidatePage>(`/api/candidates?${new URLSearchParams({ q, limit: "100" })}`);
 
+export const getCandidate = (id: number) => request<Candidate>(`/api/candidates/${id}`);
+
 export async function uploadCvs(files: File[]): Promise<UploadResult[]> {
   const form = new FormData();
   for (const file of files) form.append("cv", file);
