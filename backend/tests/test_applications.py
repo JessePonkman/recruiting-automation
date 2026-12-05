@@ -416,3 +416,64 @@ def test_applications_and_events_cannot_be_updated_or_deleted(
         ).status_code
         == 405
     )
+
+
+# Rescore
+
+
+def _set_scoring(engine, application_id, scoring_status, error=None):
+    with Session(engine) as session:
+        application = session.get(Application, application_id)
+        application.scoring_status = scoring_status
+        application.scoring_error = error
+        session.commit()
+
+
+def _rescore(client, application_id, headers):
+    return client.post(f"/api/applications/{application_id}/rescore", headers=headers)
+
+
+def test_rescore_requires_a_token(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], "failed", "boom")
+
+    assert _rescore(client, app["id"], headers={}).status_code == 401
+    assert _get_scoring(migrated_engine, app["id"]) == ("failed", "boom")
+
+
+def test_rescore_failed_application_is_requeued_with_its_error_cleared(
+    client, hr, migrated_engine
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], "failed", "no text in CV")
+
+    r = _rescore(client, app["id"], hr["headers"])
+
+    assert r.status_code == 200, r.text
+    assert r.json()["scoring_status"] == "pending"
+    assert _get_scoring(migrated_engine, app["id"]) == ("pending", None)
+
+
+def test_rescore_done_application_is_requeued(client, hr, migrated_engine):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], "done")
+
+    assert _rescore(client, app["id"], hr["headers"]).status_code == 200
+    assert _get_scoring(migrated_engine, app["id"]) == ("pending", None)
+
+
+@pytest.mark.parametrize("scoring_status", ["pending", "running"])
+def test_rescore_is_refused_while_pending_or_running(
+    client, hr, migrated_engine, scoring_status
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], scoring_status)
+
+    assert _rescore(client, app["id"], hr["headers"]).status_code == 409
+    assert _get_scoring(migrated_engine, app["id"]) == (scoring_status, None)
+
+
+def _get_scoring(engine, application_id):
+    with Session(engine) as session:
+        application = session.get(Application, application_id)
+        return application.scoring_status, application.scoring_error
