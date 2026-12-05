@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { STAGES, type Application, type Stage } from "../api/applications";
 import { MoveReasonForm } from "./MoveReasonForm";
 
@@ -39,7 +40,9 @@ export function Board({ applications, names, onMove }: Props) {
               const name = names[application.candidate_id] ?? "Loading...";
               return (
                 <article key={application.id}>
-                  <strong>{name}</strong> <span>{application.source}</span> <span>{application.scoring_status}</span>
+                  <strong>
+                    <Link to={`/applications/${application.id}`}>{name}</Link>
+                  </strong><span>{application.source}</span> <span>{application.scoring_status}</span>
                   <select
                     aria-label={`Move ${name}`}
                     value=""

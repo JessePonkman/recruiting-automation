@@ -26,6 +26,13 @@ describe("candidates list", () => {
     expect(screen.getByText("Showing 2 of 2")).toBeInTheDocument();
   });
 
+  it("links each candidate's name to the candidate detail", async () => {
+    stubApi(listHandler);
+    renderAppAt("/candidates");
+
+    expect(await screen.findByRole("link", { name: "Ana Diaz" })).toHaveAttribute("href", "/candidates/1");
+  });
+
   it("searches by name and shows only the matching candidates", async () => {
     const fetchMock = stubApi(listHandler);
     renderAppAt("/candidates");

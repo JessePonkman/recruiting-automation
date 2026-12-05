@@ -88,6 +88,16 @@ describe("pipeline board", () => {
     expect(column("Scored")).not.toHaveTextContent("Ada Lovelace");
   });
 
+  it("links each card's candidate name to the application detail", async () => {
+    stubRoutes({ ...baseRoutes([application({ id: 7, stage: "new" })]) });
+    renderAppAt("/positions/3/pipeline");
+
+    expect(await within(await screen.findByRole("region", { name: "New" })).findByRole("link", { name: "Ada Lovelace" })).toHaveAttribute(
+      "href",
+      "/applications/7",
+    );
+  });
+
   it("reverts an illegal move to its column and shows the API's explanation", async () => {
     const moves: unknown[] = [];
     stubRoutes({

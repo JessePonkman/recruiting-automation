@@ -24,7 +24,7 @@ interface RequestOptions {
   body?: unknown;
 }
 
-export async function request<T>(path: string, { method = "GET", body }: RequestOptions = {}): Promise<T> {
+async function send(path: string, { method = "GET", body }: RequestOptions = {}): Promise<Response> {
   const token = getToken();
   const headers: Record<string, string> = {};
   const isForm = body instanceof FormData;
@@ -48,5 +48,13 @@ export async function request<T>(path: string, { method = "GET", body }: Request
     );
     throw new ApiError(response.status, detail);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+export async function request<T>(path: string, options?: RequestOptions): Promise<T> {
+  return (await (await send(path, options)).json()) as T;
+}
+
+export async function requestBlob(path: string): Promise<Blob> {
+  return (await send(path)).blob();
 }

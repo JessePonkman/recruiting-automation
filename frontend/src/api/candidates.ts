@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { request, requestBlob } from "./client";
 
 export interface Candidate {
   id: number;
@@ -27,6 +27,8 @@ export const listCandidates = (q: string) =>
   request<CandidatePage>(`/api/candidates?${new URLSearchParams({ q, limit: "100" })}`);
 
 export const getCandidate = (id: number) => request<Candidate>(`/api/candidates/${id}`);
+
+export const fetchCv = (id: number) => requestBlob(`/api/candidates/${id}/cv`);
 
 export async function uploadCvs(files: File[]): Promise<UploadResult[]> {
   const form = new FormData();
