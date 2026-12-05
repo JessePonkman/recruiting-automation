@@ -33,7 +33,7 @@ export function PositionsPage() {
                 <td>{p.title}</td>
                 <td>{p.status}</td>
                 <td>
-                  <Link to={`/positions/${p.id}/edit`}>Edit</Link>
+                  <Link to={`/positions/${p.id}/edit`}>Edit</Link> <Link to={`/positions/${p.id}/pipeline`}>Pipeline</Link>
                 </td>
               </tr>
             ))}
