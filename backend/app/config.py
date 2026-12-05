@@ -16,3 +16,8 @@ class Settings(BaseSettings):
     JWT_SECRET: str = ""
     JWT_EXPIRE_MINUTES: int = 60
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
+    # email ingestion (app passwords only); secrets come from the environment, never from code
+    IMAP_HOST: str = ""
+    IMAP_USER: str = ""
+    IMAP_PASSWORD: str = ""
+    IMAP_FOLDER: str = "INBOX"
