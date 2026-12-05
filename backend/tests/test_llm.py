@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import anthropic
+import httpx
 import pytest
 from pydantic import BaseModel
 
@@ -104,3 +106,42 @@ def test_model_defaults_to_llm_model_setting(monkeypatch):
 
     assert client.messages.calls[0]["model"] == "env-model"
     assert model_version == "env-model"
+
+
+def test_model_defaults_to_claude_sonnet_when_env_is_unset(monkeypatch):
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    client = FakeClient(tool_use({"name": "Jane", "years": 6}))
+
+    structured("Extract.", "System.", Candidate, client=client)
+
+    assert client.messages.calls[0]["model"] == "claude-sonnet-5-5"
+
+
+def test_empty_model_raises_llm_error_before_any_call(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "")
+    client = FakeClient(tool_use({"name": "Jane", "years": 6}))
+
+    with pytest.raises(LLMError, match="LLM_MODEL"):
+        structured("Extract.", "System.", Candidate, client=client)
+
+    assert client.messages.calls == []
+
+
+def test_sdk_connection_error_is_raised_as_llm_error():
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+
+    class Failing:
+        def __init__(self):
+            self.calls = 0
+            self.messages = self
+
+        def create(self, **kwargs):
+            self.calls += 1
+            raise anthropic.APIConnectionError(request=request)
+
+    client = Failing()
+
+    with pytest.raises(LLMError):
+        run(client)
+
+    assert client.calls == 1, "SDK already retries; no extra retry here"

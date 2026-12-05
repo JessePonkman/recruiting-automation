@@ -209,6 +209,7 @@ class FakeServer:
         self.store_calls: list[tuple] = []
         self.connect_failures = 0
         self.ssl_contexts: list = []
+        self.vanished: set[str] = set()
 
     def connect(self, host, ssl_context=None):
         self.hosts.append(host)
@@ -239,6 +240,8 @@ class FakeConnection:
         if command == "FETCH":
             uid, spec = args
             s.fetch_specs.append(spec)
+            if uid in s.vanished:
+                return ("OK", [None])
             return (
                 "OK",
                 [(f"{uid} (UID {uid} BODY[] {{1}}".encode(), s.messages[uid])],
@@ -379,3 +382,37 @@ def test_worker_loop_survives_connection_error_between_polls(
     assert sleeps == [5, 5]
     assert len(imap.hosts) == 2
     assert len(candidates_by_email(migrated_engine, email)) == 1
+
+
+def test_message_vanishing_between_search_and_fetch_is_skipped(imap, caplog):
+    imap.messages["7"] = make_mail("7", "Gone <gone@example.com>").raw
+    imap.messages["8"] = make_mail("8", "Jane <jane@example.com>").raw
+    imap.vanished.add("7")
+    box = ImapMailbox("imap.example.test", "hr-user", "app-password", "INBOX")
+
+    with caplog.at_level("WARNING"), box:
+        items = list(box.unread())
+
+    assert [i.uid for i in items] == ["8"]
+    assert "7" in caplog.text
+
+
+def test_ingest_over_imap_stores_the_present_message_and_marks_only_it_read(
+    migrated_engine, storage, imap
+):
+    gone, here = unique_email(), unique_email()
+    imap.messages["7"] = make_mail(
+        "7", f"Gone <{gone}>", [("cv.pdf", unique_pdf())]
+    ).raw
+    imap.messages["8"] = make_mail(
+        "8", f"Jane <{here}>", [("cv.pdf", unique_pdf())]
+    ).raw
+    imap.vanished.add("7")
+    box = ImapMailbox("imap.example.test", "hr-user", "app-password", "INBOX")
+
+    with box:
+        run_ingest(migrated_engine, storage, box)
+
+    assert len(candidates_by_email(migrated_engine, here)) == 1
+    assert candidates_by_email(migrated_engine, gone) == []
+    assert imap.seen == {"8"}

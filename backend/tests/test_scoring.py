@@ -378,3 +378,105 @@ def test_null_cultural_renormalizes_before_the_threshold_check(migrated_engine):
     assert application.weighted_score == pytest.approx(47 / 0.7, abs=1e-5)
     assert application.passed is True
     assert application.stage == "scored"
+
+
+# Stage race: HR moves the application while the LLM call is in flight
+
+RACE_CONFIGS = {
+    "passing": {
+        "weights": {"hard": 0.5, "soft": 0.2, "cultural": 0.3},
+        "hard_floor": 0,
+        "threshold": 10,
+    },
+    "failing": {
+        "weights": {"hard": 0.5, "soft": 0.2, "cultural": 0.3},
+        "hard_floor": 0,
+        "threshold": 100,
+    },
+}
+
+
+def _events(engine, application_id):
+    with Session(engine) as session:
+        rows = session.scalars(
+            select(StageEvent)
+            .where(StageEvent.application_id == application_id)
+            .order_by(StageEvent.id)
+        ).all()
+        return [(e.from_stage, e.to_stage) for e in rows]
+
+
+def _hr_rejects(engine, application_id):
+    """What an HR user's request does on its own connection, committed immediately."""
+    with Session(engine) as session:
+        session.add(
+            StageEvent(
+                application_id=application_id, from_stage="new", to_stage="rejected"
+            )
+        )
+        session.get(Application, application_id).stage = "rejected"
+        session.commit()
+
+
+class RejectingClient(FakeClient):
+    """Moves the application to rejected from inside the first LLM call."""
+
+    def __init__(self, engine, application_id, *payloads):
+        super().__init__(*payloads)
+        create = self.messages.create
+
+        def create_after_hr_move(**kwargs):
+            if not self.messages.calls:
+                _hr_rejects(engine, application_id)
+            return create(**kwargs)
+
+        self.messages.create = create_after_hr_move
+
+
+@pytest.mark.parametrize("config", ["passing", "failing"])
+def test_hr_rejection_during_scoring_keeps_rejected_and_still_saves_scores(
+    migrated_engine, config
+):
+    application_id, storage = seed(migrated_engine, scoring_config=RACE_CONFIGS[config])
+    client = RejectingClient(
+        migrated_engine, application_id, GOOD_SCORES, GOOD_HIGHLIGHTS
+    )
+
+    run(migrated_engine, application_id, storage, client)
+
+    application = reload(migrated_engine, application_id)
+    assert application.stage == "rejected"
+    assert application.scoring_status == "done"
+    assert (application.score_hard, application.score_soft) == (72, 55)
+    assert application.score_cultural == 60
+    assert application.model_version == "claude-test-model"
+    assert application.weighted_score is not None
+    assert application.passed is (config == "passing")
+    assert _events(migrated_engine, application_id) == [("new", "rejected")]
+
+
+@pytest.mark.parametrize(
+    "config, final_stage, events",
+    [
+        ("passing", "scored", [("new", "scored")]),
+        (
+            "failing",
+            "below_threshold",
+            [("new", "scored"), ("scored", "below_threshold")],
+        ),
+    ],
+)
+def test_without_an_hr_move_scoring_still_advances_the_stage(
+    migrated_engine, config, final_stage, events
+):
+    application_id, storage = seed(migrated_engine, scoring_config=RACE_CONFIGS[config])
+
+    run(
+        migrated_engine,
+        application_id,
+        storage,
+        FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS),
+    )
+
+    assert reload(migrated_engine, application_id).stage == final_stage
+    assert _events(migrated_engine, application_id) == events

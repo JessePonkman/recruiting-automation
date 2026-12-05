@@ -129,3 +129,16 @@ def test_python_m_app_cli_entrypoint_creates_user(migrated_engine):
     assert result.returncode == 0, result.stderr
     assert _user_row(migrated_engine, email) is not None
     assert password not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("lines", [["", ""], []], ids=["enter-twice", "eof"])
+def test_create_user_refuses_empty_password(
+    migrated_engine, monkeypatch, capsys, lines
+):
+    email = f"empty-{uuid.uuid4().hex[:8]}@example.com"
+
+    code = _create_user(migrated_engine, monkeypatch, email, lines)
+
+    assert code == 1
+    assert "Password must not be empty" in capsys.readouterr().err
+    assert _user_row(migrated_engine, email) is None

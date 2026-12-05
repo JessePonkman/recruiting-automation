@@ -1,10 +1,12 @@
 import secrets
+import threading
+import time
 import uuid
 from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.auth import create_access_token
@@ -494,3 +496,43 @@ def _get_scoring(engine, application_id):
     with Session(engine) as session:
         application = session.get(Application, application_id)
         return application.scoring_status, application.scoring_error
+
+
+def test_stage_move_blocked_behind_a_row_lock_rechecks_the_committed_stage(
+    client, hr, migrated_engine
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], "scored")
+    response = {}
+
+    def post_move():
+        response["r"] = _move(client, hr, app["id"], "shortlisted")
+
+    with Session(migrated_engine) as holder:
+        holder.execute(
+            select(Application).where(Application.id == app["id"]).with_for_update()
+        ).one()
+        thread = threading.Thread(target=post_move)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 15
+            with migrated_engine.connect() as probe:
+                while not probe.execute(
+                    text(
+                        "SELECT 1 FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' "
+                        "AND datname = current_database()"
+                    )
+                ).first():
+                    assert time.monotonic() < deadline, "move never blocked on the row"
+                    if not thread.is_alive():
+                        break  # no lock wait: the unlocked read already finished
+                    time.sleep(0.02)
+        finally:
+            holder.get(Application, app["id"]).stage = "rejected"
+            holder.commit()
+            thread.join(timeout=15)
+
+    assert response["r"].status_code == 422
+    with Session(migrated_engine) as session:
+        assert session.get(Application, app["id"]).stage == "rejected"
