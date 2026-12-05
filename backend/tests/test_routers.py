@@ -36,7 +36,8 @@ def test_new_router_module_is_served_without_editing_main(router_dir):
 
 
 def test_module_without_router_makes_create_app_raise(router_dir):
-    (router_dir / f"{_module_name()}.py").write_text("x = 1\n")
+    name = _module_name()
+    (router_dir / f"{name}.py").write_text("x = 1\n")
 
-    with pytest.raises((AttributeError, RuntimeError, ImportError)):
+    with pytest.raises(AttributeError, match=name):
         create_app()

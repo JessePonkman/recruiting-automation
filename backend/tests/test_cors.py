@@ -1,6 +1,13 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def _no_dotenv(tmp_path, monkeypatch):
+    """Settings reads .env from the cwd; run from an empty dir so a developer's .env cannot change results."""
+    monkeypatch.chdir(tmp_path)
 
 
 def _preflight(client, origin):
