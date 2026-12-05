@@ -1,8 +1,9 @@
 from types import SimpleNamespace
 
 import pytest
-from app.llm import LLMError, structured
 from pydantic import BaseModel
+
+from app.llm import LLMError, structured
 
 
 class Candidate(BaseModel):
