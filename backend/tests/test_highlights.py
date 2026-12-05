@@ -1,3 +1,4 @@
+import secrets
 import uuid
 
 import pytest
@@ -31,6 +32,11 @@ FAILING_CONFIG = {
     "hard_floor": 0,
     "threshold": 100,
 }
+
+
+@pytest.fixture(autouse=True)
+def jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(32))
 
 
 def words(n):

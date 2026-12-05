@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from typing import Annotated
 
@@ -96,5 +97,10 @@ def score_application(application_id: int, db: Session, *, client=None, storage=
     if application.passed:
         try:
             generate_highlights(application, db, client=client, storage=storage)
-        except (NoTextError, LLMError):
-            pass  # ponytail: scoring is already saved; highlights can be requested on demand
+        except (
+            Exception
+        ):  # scoring is already saved; highlights can be requested on demand
+            db.rollback()
+            logging.getLogger(__name__).exception(
+                "highlights failed for application %s", application.id
+            )

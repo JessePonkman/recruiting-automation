@@ -29,7 +29,7 @@ def _user_prompt(cv_text: str, position: Position) -> str:
     return (
         f"Job title: {position.title}\n\n"
         f"Job description:\n{position.jd_text}\n\n"
-        f"CV:\n{cv_text}"
+        f"CV:\n<cv>\n{cv_text}\n</cv>"
     )
 
 
