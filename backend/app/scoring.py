@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.cv_text import NoTextError, extract_text
 from app.llm import LLMError, structured
 from app.models import Application, Candidate, Position, StageEvent
+from app.threshold import evaluate
 
 RUBRIC = (Path(__file__).parent / "prompts" / "score_rubric.txt").read_text()
 NO_VALUES = {"score": None, "evidence": [], "gaps": [], "note": "no values profile"}
@@ -72,4 +73,22 @@ def score_application(application_id: int, db: Session, *, client=None, storage=
         )
     )
     application.stage = "scored"
+    application.weighted_score, application.passed = evaluate(
+        {
+            "hard": application.score_hard,
+            "soft": application.score_soft,
+            "cultural": application.score_cultural,
+        },
+        position.scoring_config,
+    )
+    if not application.passed:
+        db.add(
+            StageEvent(
+                application_id=application.id,
+                from_stage="scored",
+                to_stage="below_threshold",
+                reason="below threshold",
+            )
+        )
+        application.stage = "below_threshold"
     db.commit()
