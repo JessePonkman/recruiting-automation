@@ -2,12 +2,12 @@ import threading
 import time
 from types import SimpleNamespace
 
-from app.worker import main
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from test_scoring import GOOD_SCORES, FakeClient, FakeMessages, reload, seed, tool_use
 
 from app.models import Application, StageEvent
+from app.worker import main
 
 
 class SlowMessages(FakeMessages):
@@ -26,6 +26,26 @@ def _scored_events(engine, application_id):
                 StageEvent.to_stage == "scored",
             )
         ).all()
+
+
+def test_once_drains_every_pending_application_then_exits_zero(migrated_engine):
+    seeded = [seed(migrated_engine) for _ in range(3)]
+    storage = seeded[0][1]
+    for _, other_storage in seeded:
+        storage.blobs.update(other_storage.blobs)
+    client = FakeClient(*[GOOD_SCORES] * 3)
+
+    exit_code = main(
+        ["--once"],
+        session_factory=sessionmaker(migrated_engine),
+        client=client,
+        storage=storage,
+    )
+
+    assert exit_code == 0
+    assert len(client.calls) == 3
+    for application_id, _ in seeded:
+        assert reload(migrated_engine, application_id).scoring_status == "done"
 
 
 def test_worker_scores_a_pending_new_application(migrated_engine):
