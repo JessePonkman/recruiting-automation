@@ -11,4 +11,5 @@ class Settings(BaseSettings):
     S3_BUCKET: str = "recruiting"
     ANTHROPIC_API_KEY: str = ""
     JWT_SECRET: str = ""
+    JWT_EXPIRE_MINUTES: int = 60
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
