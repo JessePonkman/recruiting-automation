@@ -72,6 +72,27 @@ describe("request", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it("exposes the response detail on the ApiError so forms can show validation errors", async () => {
+    const detail = [{ loc: ["body", "title"], msg: "String should have at least 1 character" }];
+    stubFetch(jsonResponse({ detail }, 422));
+
+    const error = await request("/api/positions", { method: "POST", body: {} }).catch((e: unknown) => e);
+
+    expect((error as ApiError).detail).toEqual(detail);
+  });
+
+  it("sends a FormData body as is, without a JSON Content-Type", async () => {
+    const fetchMock = stubFetch(jsonResponse({ results: [] }));
+    const form = new FormData();
+    form.append("cv", new File(["%PDF-1.4"], "a.pdf", { type: "application/pdf" }));
+
+    await request("/api/candidates/bulk", { method: "POST", body: form });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.body).toBe(form);
+    expect(new Headers(init.headers).has("Content-Type")).toBe(false);
+  });
+
   it("does not call the unauthorized handler for a 401 on a request sent without a token", async () => {
     stubFetch(jsonResponse({ detail: "Invalid credentials" }, 401));
     const onUnauthorized = vi.fn();

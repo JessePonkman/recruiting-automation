@@ -1,9 +1,15 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "./App";
 import { getToken, setToken } from "./auth/session";
+import { stubApi } from "./test/fakeApi";
+
+beforeEach(() => {
+  // The pages behind the nav load lists; keep these tests off the network.
+  stubApi(() => ({ body: { items: [], total: 0, limit: 100, offset: 0 } }));
+});
 
 function renderAt(path: string) {
   return render(

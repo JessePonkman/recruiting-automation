@@ -4,6 +4,7 @@ import { RequireAuth } from "./auth/RequireAuth";
 import { Layout } from "./layout/Layout";
 import { CandidatesPage } from "./pages/CandidatesPage";
 import { LoginPage } from "./pages/LoginPage";
+import { PositionFormPage } from "./pages/PositionFormPage";
 import { PositionsPage } from "./pages/PositionsPage";
 
 export function App() {
@@ -14,6 +15,8 @@ export function App() {
         <Route element={<RequireAuth />}>
           <Route element={<Layout />}>
             <Route path="/positions" element={<PositionsPage />} />
+            <Route path="/positions/new" element={<PositionFormPage />} />
+            <Route path="/positions/:id/edit" element={<PositionFormPage />} />
             <Route path="/candidates" element={<CandidatesPage />} />
           </Route>
         </Route>

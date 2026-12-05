@@ -3,11 +3,13 @@ import { API_URL } from "../config";
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly detail: unknown;
 
-  constructor(status: number) {
+  constructor(status: number, detail: unknown) {
     super(`Request failed with status ${status}`);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -25,13 +27,14 @@ interface RequestOptions {
 export async function request<T>(path: string, { method = "GET", body }: RequestOptions = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isForm = body instanceof FormData;
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const response = await fetch(`${API_URL}${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: isForm ? body : body === undefined ? undefined : JSON.stringify(body),
   });
 
   if (!response.ok) {
@@ -39,7 +42,11 @@ export async function request<T>(path: string, { method = "GET", body }: Request
       clearToken();
       onUnauthorized?.();
     }
-    throw new ApiError(response.status);
+    const detail = await response.json().then(
+      (json: { detail?: unknown } | null) => json?.detail,
+      () => undefined,
+    );
+    throw new ApiError(response.status, detail);
   }
   return (await response.json()) as T;
 }
