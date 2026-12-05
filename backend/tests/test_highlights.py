@@ -1,15 +1,23 @@
 import uuid
 
 import pytest
-from app.highlights import Highlights
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
-from test_scoring import FIXTURES, GOOD_SCORES, FakeClient, reload, run, seed
+from test_scoring import (
+    FIXTURES,
+    GOOD_HIGHLIGHTS,
+    GOOD_SCORES,
+    FakeClient,
+    reload,
+    run,
+    seed,
+)
 
 from app import llm, storage
 from app.auth import create_access_token
 from app.db import get_db
+from app.highlights import Highlights
 from app.main import create_app
 from app.models import Application, User
 
@@ -23,22 +31,6 @@ FAILING_CONFIG = {
     "hard_floor": 0,
     "threshold": 100,
 }
-HIGHLIGHTS = {
-    "strengths": [
-        "Python services (CV: six years of Python)",
-        "PostgreSQL work",
-        "Owns incidents",
-    ],
-    "weaknesses": ["No Kubernetes experience shown", "Little leadership evidence"],
-    "summary": "Solid backend candidate with Python and PostgreSQL depth.",
-    "questions": [
-        "Tell me about an incident you owned end to end.",
-        "How do you split work with a junior colleague?",
-        "Describe a disagreement about a technical design.",
-        "How do you handle a deadline you think is unrealistic?",
-        "What did you change after your last production failure?",
-    ],
-}
 
 
 def words(n):
@@ -46,7 +38,7 @@ def words(n):
 
 
 def valid_highlights(**overrides):
-    return {**HIGHLIGHTS, **overrides}
+    return {**GOOD_HIGHLIGHTS, **overrides}
 
 
 def reload_stage(engine, application_id, *, passed, stage):
@@ -99,14 +91,14 @@ def test_schema_rejects_counts_and_word_limit_outside_the_ticket(overrides):
 
 def test_passing_application_gets_highlights_during_scoring(migrated_engine):
     application_id, storage_ = seed(migrated_engine, scoring_config=PASSING_CONFIG)
-    client = FakeClient(GOOD_SCORES, HIGHLIGHTS)
+    client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
 
     run(migrated_engine, application_id, storage_, client)
 
     application = reload(migrated_engine, application_id)
     assert application.passed is True
     assert application.stage == "scored"
-    assert application.highlights == HIGHLIGHTS
+    assert application.highlights == GOOD_HIGHLIGHTS
     assert len(client.calls) == 2
 
 
@@ -180,8 +172,8 @@ def fake_cv(monkeypatch):
     return state
 
 
-def _below_threshold_application(engine, cv="cv_sample.pdf"):
-    application_id, _ = seed(engine, cv=cv, scoring_config=FAILING_CONFIG)
+def _below_threshold_application(engine):
+    application_id, _ = seed(engine, scoring_config=FAILING_CONFIG)
     reload_stage(engine, application_id, passed=False, stage="below_threshold")
     return application_id
 
@@ -196,18 +188,18 @@ def test_on_demand_generates_and_stores_highlights_for_below_threshold(
     client, hr, fake_cv, migrated_engine
 ):
     application_id = _below_threshold_application(migrated_engine)
-    fake_cv["client"] = FakeClient(HIGHLIGHTS)
+    fake_cv["client"] = FakeClient(GOOD_HIGHLIGHTS)
 
     r = _post(client, application_id, hr["headers"])
 
     assert r.status_code == 200, r.text
-    assert r.json() == HIGHLIGHTS
-    assert reload(migrated_engine, application_id).highlights == HIGHLIGHTS
+    assert r.json() == GOOD_HIGHLIGHTS
+    assert reload(migrated_engine, application_id).highlights == GOOD_HIGHLIGHTS
 
 
 def test_on_demand_endpoint_requires_authentication(client, fake_cv, migrated_engine):
     application_id = _below_threshold_application(migrated_engine)
-    fake_cv["client"] = FakeClient(HIGHLIGHTS)
+    fake_cv["client"] = FakeClient(GOOD_HIGHLIGHTS)
 
     r = _post(client, application_id)
 
@@ -216,7 +208,7 @@ def test_on_demand_endpoint_requires_authentication(client, fake_cv, migrated_en
 
 
 def test_on_demand_unknown_application_returns_404(client, hr, fake_cv):
-    fake_cv["client"] = FakeClient(HIGHLIGHTS)
+    fake_cv["client"] = FakeClient(GOOD_HIGHLIGHTS)
 
     r = _post(client, 2_000_000_000, hr["headers"])
 
@@ -224,7 +216,8 @@ def test_on_demand_unknown_application_returns_404(client, hr, fake_cv):
 
 
 def test_on_demand_cv_without_text_returns_422(client, hr, fake_cv, migrated_engine):
-    application_id = _below_threshold_application(migrated_engine, cv="cv_scanned.pdf")
+    application_id = _below_threshold_application(migrated_engine)
+    fake_cv["cv"] = "cv_scanned.pdf"
     fake_cv["client"] = FakeClient()
 
     r = _post(client, application_id, hr["headers"])

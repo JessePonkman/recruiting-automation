@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.cv_text import NoTextError, extract_text
+from app.highlights import generate_highlights
 from app.llm import LLMError, structured
 from app.models import Application, Candidate, Position, StageEvent
 from app.threshold import evaluate
@@ -92,3 +93,8 @@ def score_application(application_id: int, db: Session, *, client=None, storage=
         )
         application.stage = "below_threshold"
     db.commit()
+    if application.passed:
+        try:
+            generate_highlights(application, db, client=client, storage=storage)
+        except (NoTextError, LLMError):
+            pass  # ponytail: scoring is already saved; highlights can be requested on demand
