@@ -462,6 +462,17 @@ def test_rescore_done_application_is_requeued(client, hr, migrated_engine):
     assert _get_scoring(migrated_engine, app["id"]) == ("pending", None)
 
 
+def test_rescore_is_refused_once_the_application_has_moved_past_new(
+    client, hr, migrated_engine
+):
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], "done")
+    _set_stage(migrated_engine, app["id"], "scored")
+
+    assert _rescore(client, app["id"], hr["headers"]).status_code == 409
+    assert _get_scoring(migrated_engine, app["id"]) == ("done", None)
+
+
 @pytest.mark.parametrize("scoring_status", ["pending", "running"])
 def test_rescore_is_refused_while_pending_or_running(
     client, hr, migrated_engine, scoring_status

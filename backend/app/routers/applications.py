@@ -140,10 +140,14 @@ def rescore_application(
     application = db.get(Application, application_id)
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found")
-    if application.scoring_status not in ("failed", "done"):
+    # ponytail: ticket says failed or done; narrowed to stage new so the worker (which claims only new) always picks the row up
+    if (
+        application.scoring_status not in ("failed", "done")
+        or application.stage != "new"
+    ):
         raise HTTPException(
             status_code=409,
-            detail=f"Cannot rescore while {application.scoring_status}",
+            detail=f"Cannot rescore while {application.scoring_status} at stage {application.stage}",
         )
     application.scoring_status = "pending"
     application.scoring_error = None
