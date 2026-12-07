@@ -28,7 +28,15 @@ export const listCandidates = (q: string) =>
 
 export const getCandidate = (id: number) => request<Candidate>(`/api/candidates/${id}`);
 
-export const fetchCv = (id: number) => requestBlob(`/api/candidates/${id}/cv`);
+export type CandidateInput = Pick<Candidate, "full_name" | "phone"> & {
+  email: string;
+  linkedin_url: string;
+};
+
+export const updateCandidate = (id: number, body: CandidateInput) =>
+  request<Candidate>(`/api/candidates/${id}`, { method: "PUT", body });
+
+export const fetchCv =(id: number) => requestBlob(`/api/candidates/${id}/cv`);
 
 export async function uploadCvs(files: File[]): Promise<UploadResult[]> {
   const form = new FormData();

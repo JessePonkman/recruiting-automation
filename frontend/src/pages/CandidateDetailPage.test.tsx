@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ApiCall, type ApiReply, renderAppAt, stubApi } from "../test/fakeApi";
 
@@ -72,5 +73,158 @@ describe("candidate detail", () => {
     renderAppAt("/candidates/9");
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load candidate");
+  });
+});
+
+describe("editing a candidate", () => {
+  const saved = { ...candidate, full_name: "Ada King", email: "ada.king@example.com" };
+
+  async function openEditForm() {
+    await screen.findByRole("heading", { name: "Ada Lovelace" });
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  }
+
+  it("prefills the form from the candidate, with null fields as empty", async () => {
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: { ...candidate, email: null, linkedin_url: null } }),
+    });
+    renderAppAt("/candidates/1");
+
+    await openEditForm();
+
+    expect(screen.getByLabelText("Name")).toHaveValue("Ada Lovelace");
+    expect(screen.getByLabelText("Email")).toHaveValue("");
+    expect(screen.getByLabelText("Phone")).toHaveValue("+44 20 7946 0000");
+    expect(screen.getByLabelText("LinkedIn")).toHaveValue("");
+  });
+
+  it("saves the edited values and then shows the server's normalized candidate", async () => {
+    const puts: unknown[] = [];
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "PUT /api/candidates/1": (call) => {
+        puts.push(call.body);
+        return { body: saved };
+      },
+    });
+    renderAppAt("/candidates/1");
+    await openEditForm();
+
+    await userEvent.clear(screen.getByLabelText("Name"));
+    await userEvent.type(screen.getByLabelText("Name"), "Ada King");
+    await userEvent.clear(screen.getByLabelText("Email"));
+    await userEvent.type(screen.getByLabelText("Email"), "  ADA.King@Example.com ");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("heading", { name: "Ada King" })).toBeInTheDocument();
+    expect(puts).toEqual([
+      {
+        full_name: "Ada King",
+        email: "  ADA.King@Example.com ",
+        phone: "+44 20 7946 0000",
+        linkedin_url: "https://linkedin.com/in/ada",
+      },
+    ]);
+    const details = screen.getByRole("region", { name: "Contact" });
+    expect(within(details).getByText("ada.king@example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  });
+
+  it("cancel closes the form without a PUT and keeps the original details", async () => {
+    const fetchMock = stubRoutes({ "GET /api/candidates/1": () => ({ body: candidate }) });
+    renderAppAt("/candidates/1");
+    await openEditForm();
+
+    await userEvent.type(screen.getByLabelText("Name"), " changed");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.getByRole("heading", { name: "Ada Lovelace" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Contact" })).getByText("ada@example.com")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it("on a 409 keeps the form open with the typed values and links to the other candidate", async () => {
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+      "PUT /api/candidates/1": () => ({
+        status: 409,
+        body: { detail: { message: "Candidate already exists", candidate_id: 2 } },
+      }),
+    });
+    renderAppAt("/candidates/1");
+    await openEditForm();
+
+    await userEvent.clear(screen.getByLabelText("Email"));
+    await userEvent.type(screen.getByLabelText("Email"), "taken@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Another candidate already has this email or LinkedIn");
+    expect(within(alert).getByRole("link")).toHaveAttribute("href", "/candidates/2");
+    expect(screen.getByLabelText("Email")).toHaveValue("taken@example.com");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("following the 409 link to the other candidate leaves edit mode and shows that candidate", async () => {
+    const other = { ...candidate, id: 2, full_name: "Grace Hopper", email: "grace@example.com" };
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/2": () => ({ body: other }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+      "GET /api/candidates/2/cv": () => ({ body: { ok: true } }),
+      "PUT /api/candidates/1": () => ({
+        status: 409,
+        body: { detail: { message: "Candidate already exists", candidate_id: 2 } },
+      }),
+    });
+    renderAppAt("/candidates/1");
+    await openEditForm();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await userEvent.click(within(await screen.findByRole("alert")).getByRole("link"));
+
+    expect(await screen.findByRole("heading", { name: "Grace Hopper" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Contact" })).getByText("grace@example.com")).toBeInTheDocument();
+  });
+
+  it("on a server error shows a generic alert and keeps the form open", async () => {
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+      "PUT /api/candidates/1": () => ({ status: 500, body: { detail: "boom" } }),
+    });
+    renderAppAt("/candidates/1");
+    await openEditForm();
+
+    await userEvent.type(screen.getByLabelText("Name"), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the candidate. Try again.");
+    expect(screen.getByLabelText("Name")).toHaveValue("Ada Lovelace!");
+  });
+
+  it("disables Save while the request is in flight", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fetchMock = vi.fn(async (input: string, init: RequestInit = {}) => {
+      const isPut = init.method === "PUT";
+      if (isPut) await gate;
+      const body = isPut ? saved : candidate;
+      void input;
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderAppAt("/candidates/1");
+    await openEditForm();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+    release?.();
+    expect(await screen.findByRole("heading", { name: "Ada King" })).toBeInTheDocument();
   });
 });
