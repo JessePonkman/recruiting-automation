@@ -351,6 +351,7 @@ def test_cv_endpoint_for_unknown_candidate_is_404(client, auth):
         ("get", "/api/candidates/1"),
         ("get", "/api/candidates/1/cv"),
         ("post", "/api/candidates/bulk"),
+        ("put", "/api/candidates/1"),
     ],
 )
 def test_endpoints_reject_missing_token(client, method, path):
@@ -428,3 +429,141 @@ def test_bulk_rejects_more_than_50_files_and_creates_nothing(client, auth, db):
 
     assert r.status_code == 413
     assert candidate_count(db) == before
+
+
+# Edit: PUT /api/candidates/{id} (full replace).
+
+
+def uid() -> str:
+    return uuid.uuid4().hex[:10]
+
+
+def edit_body(**overrides):
+    body = {"full_name": "", "email": "", "phone": "", "linkedin_url": ""}
+    return {**body, **overrides}
+
+
+def test_put_replaces_fields_and_normalizes_email_and_linkedin(client, auth):
+    n = uid()
+    created = upload(client, auth, full_name="Old Name", email=f"old-{n}@example.com").json()
+
+    r = client.put(
+        f"/api/candidates/{created['id']}",
+        headers=auth,
+        json={
+            "full_name": "  Ada L  ",
+            "email": f"  ADA-{n}@Example.COM ",
+            "phone": " +44 1 ",
+            "linkedin_url": f"https://www.linkedin.com/in/ada-{n}/?trk=1",
+        },
+    )
+
+    expected = {
+        "full_name": "Ada L",
+        "email": f"ada-{n}@example.com",
+        "phone": "+44 1",
+        "linkedin_url": f"https://www.linkedin.com/in/ada-{n}",
+    }
+    assert r.status_code == 200
+    assert r.json()["id"] == created["id"]
+    assert {k: r.json()[k] for k in expected} == expected
+    assert r.json()["cv_sha256"] == created["cv_sha256"]
+    assert r.json()["cv_uploaded_at"] == created["cv_uploaded_at"]
+    got = client.get(f"/api/candidates/{created['id']}", headers=auth).json()
+    assert {k: got[k] for k in expected} == expected
+
+
+def test_put_with_blank_email_and_linkedin_stores_null(client, auth):
+    n = uid()
+    created = upload(
+        client,
+        auth,
+        email=f"blank-{n}@example.com",
+        linkedin_url=f"https://www.linkedin.com/in/blank-{n}",
+    ).json()
+
+    r = client.put(f"/api/candidates/{created['id']}", headers=auth, json=edit_body(full_name="X"))
+
+    assert r.status_code == 200
+    assert r.json()["email"] is None
+    assert r.json()["linkedin_url"] is None
+    got = client.get(f"/api/candidates/{created['id']}", headers=auth).json()
+    assert got["email"] is None and got["linkedin_url"] is None
+
+
+def test_put_unknown_candidate_is_404(client, auth):
+    r = client.put("/api/candidates/2147483646", headers=auth, json=edit_body())
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Candidate not found"
+
+
+def test_put_with_non_string_field_is_422_and_changes_nothing(client, auth):
+    n = uid()
+    created = upload(client, auth, email=f"keep-{n}@example.com").json()
+
+    r = client.put(f"/api/candidates/{created['id']}", headers=auth, json=edit_body(email=5))
+
+    assert r.status_code == 422
+    got = client.get(f"/api/candidates/{created['id']}", headers=auth).json()
+    assert got["email"] == f"keep-{n}@example.com"
+
+
+def test_put_with_another_candidates_email_is_409_and_changes_nothing(client, auth):
+    n = uid()
+    a = upload(client, auth, email=f"a-{n}@example.com").json()
+    b = upload(client, auth, full_name="Bee", email=f"b-{n}@example.com").json()
+
+    r = client.put(
+        f"/api/candidates/{b['id']}",
+        headers=auth,
+        json=edit_body(full_name="Changed", email=f"  A-{n}@Example.com "),
+    )
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"message": "Candidate already exists", "candidate_id": a["id"]}
+    got = client.get(f"/api/candidates/{b['id']}", headers=auth).json()
+    assert got["email"] == f"b-{n}@example.com"
+    assert got["full_name"] == "Bee"
+
+
+def test_put_with_another_candidates_linkedin_is_409_and_changes_nothing(client, auth):
+    n = uid()
+    profile = f"https://www.linkedin.com/in/a-{n}"
+    a = upload(client, auth, linkedin_url=profile).json()
+    b = upload(client, auth, linkedin_url=f"https://www.linkedin.com/in/b-{n}").json()
+
+    r = client.put(
+        f"/api/candidates/{b['id']}",
+        headers=auth,
+        json=edit_body(linkedin_url=profile + "/?ref=x"),
+    )
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["candidate_id"] == a["id"]
+    got = client.get(f"/api/candidates/{b['id']}", headers=auth).json()
+    assert got["linkedin_url"] == f"https://www.linkedin.com/in/b-{n}"
+
+
+def test_put_with_own_email_in_other_case_is_not_a_collision(client, auth):
+    n = uid()
+    a = upload(client, auth, email=f"own-{n}@example.com").json()
+
+    r = client.put(
+        f"/api/candidates/{a['id']}", headers=auth, json=edit_body(email=f"OWN-{n}@example.com")
+    )
+
+    assert r.status_code == 200
+    assert r.json()["email"] == f"own-{n}@example.com"
+
+
+def test_two_candidates_may_both_be_cleared_to_blank_email_and_linkedin(client, auth):
+    n = uid()
+    a = upload(client, auth, email=f"x-{n}@example.com").json()
+    b = upload(client, auth, email=f"y-{n}@example.com").json()
+
+    ra = client.put(f"/api/candidates/{a['id']}", headers=auth, json=edit_body())
+    rb = client.put(f"/api/candidates/{b['id']}", headers=auth, json=edit_body())
+
+    assert ra.status_code == 200
+    assert rb.status_code == 200

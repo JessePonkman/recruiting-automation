@@ -8,7 +8,9 @@ from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import normalize_email, protected
@@ -55,16 +57,25 @@ def normalize_linkedin(url: str) -> str:
 
 
 def _find_duplicate(
-    db: Session, sha256: str, email: str | None, linkedin_url: str | None
+    db: Session,
+    sha256: str | None,
+    email: str | None,
+    linkedin_url: str | None,
+    exclude_id: int | None = None,
 ) -> Candidate | None:
-    matches = [Candidate.cv_sha256 == sha256]
+    matches = []
+    if sha256:
+        matches.append(Candidate.cv_sha256 == sha256)
     if email:
         matches.append(Candidate.email == email)
     if linkedin_url:
         matches.append(Candidate.linkedin_url == linkedin_url)
-    return db.scalars(
-        select(Candidate).where(or_(*matches)).order_by(Candidate.id)
-    ).first()
+    if not matches:
+        return None
+    query = select(Candidate).where(or_(*matches))
+    if exclude_id is not None:
+        query = query.where(Candidate.id != exclude_id)
+    return db.scalars(query.order_by(Candidate.id)).first()
 
 
 def _candidate_json(c: Candidate) -> dict:
@@ -145,6 +156,20 @@ def store_cv(
     return candidate
 
 
+def _duplicate_409(candidate_id: int) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"message": "Candidate already exists", "candidate_id": candidate_id},
+    )
+
+
+class CandidateIn(BaseModel):
+    full_name: str = ""
+    email: str = ""
+    phone: str = ""
+    linkedin_url: str = ""
+
+
 @router.post("/candidates", status_code=201)
 def create_candidate(
     cv: Annotated[UploadFile, File()],
@@ -160,13 +185,7 @@ def create_candidate(
     except CvRejected as e:
         raise HTTPException(status_code=e.status_code, detail=e.reason)
     except DuplicateCv as e:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": "Candidate already exists",
-                "candidate_id": e.candidate_id,
-            },
-        )
+        raise _duplicate_409(e.candidate_id)
     return _candidate_json(candidate)
 
 
@@ -244,3 +263,25 @@ def get_cv(
     candidate = _get_or_404(db, candidate_id)
     url = storage.presigned_url(candidate.cv_blob_key, PRESIGNED_TTL_SECONDS)
     return RedirectResponse(url, status_code=307)
+
+
+@router.put("/candidates/{candidate_id}")
+def update_candidate(
+    candidate_id: int, body: CandidateIn, db: Annotated[Session, Depends(get_db)]
+):
+    candidate = _get_or_404(db, candidate_id)
+    email = normalize_email(body.email) or None
+    linkedin = normalize_linkedin(body.linkedin_url) or None
+    candidate.full_name = body.full_name.strip()
+    candidate.email = email
+    candidate.phone = body.phone.strip()
+    candidate.linkedin_url = linkedin
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        other = _find_duplicate(db, None, email, linkedin, exclude_id=candidate_id)
+        if other is None:
+            raise
+        raise _duplicate_409(other.id)
+    return _candidate_json(candidate)
