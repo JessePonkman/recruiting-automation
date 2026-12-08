@@ -3,16 +3,21 @@ import threading
 import time
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from test_scoring import FIXTURES, GOOD_HIGHLIGHTS, GOOD_SCORES, FakeClient, FakeStorage
+from test_scoring import reload as _reload_app
 
 from app.auth import create_access_token
 from app.db import get_db
 from app.main import create_app
-from app.models import Application, Candidate, StageEvent, User
+from app.models import Application, Candidate, Position, StageEvent, User
+from app.routers.applications import get_scoring_job as _SCORING_JOB_DEP
+from app.worker import drain as _drain
 
 PIPELINE_STAGES = [
     "new",
@@ -38,6 +43,9 @@ def client(migrated_engine):
 
     app = create_app()
     app.dependency_overrides[get_db] = _get_db
+    # Noop override: existing tests must not reach the real database or LLM API
+    # via background tasks; scoring is exercised only in the step 3-5 tests below.
+    app.dependency_overrides[_SCORING_JOB_DEP] = lambda: lambda: None
     return TestClient(app)
 
 
@@ -539,3 +547,314 @@ def test_stage_move_blocked_behind_a_row_lock_rechecks_the_committed_stage(
     assert response["r"].status_code == 422
     with Session(migrated_engine) as session:
         assert session.get(Application, app["id"]).stage == "rejected"
+
+
+# ---------------------------------------------------------------------------
+# Score-on-apply helpers (Steps 3–5)
+# ---------------------------------------------------------------------------
+
+# A scripted LLM response with no tool_use block → score_application raises LLMError.
+_NO_TOOL_RESPONSE = SimpleNamespace(
+    model="claude-test-model",
+    content=[SimpleNamespace(type="text", text="I cannot score this.")],
+)
+
+
+def _seed_candidate_with_cv(engine):
+    """Create a Candidate whose CV bytes are in FakeStorage; return (candidate_id, storage)."""
+    digest = uuid.uuid4().hex + uuid.uuid4().hex
+    blob_key = f"cv/{digest}.pdf"
+    storage = FakeStorage({blob_key: (FIXTURES / "cv_sample.pdf").read_bytes()})
+    with Session(engine) as session:
+        candidate = Candidate(
+            full_name="Ada Lovelace",
+            email=f"ada-{uuid.uuid4().hex[:10]}@example.com",
+            phone="",
+            linkedin_url=None,
+            cv_blob_key=blob_key,
+            cv_sha256=digest,
+            cv_kind="raw",
+            cv_uploaded_at=datetime.now(UTC),
+        )
+        session.add(candidate)
+        session.commit()
+        return candidate.id, storage
+
+
+def _position_db(engine, scoring_config=None) -> int:
+    """Create an open Position directly in the database; return its id."""
+    with Session(engine) as session:
+        position = Position(
+            title="Backend engineer",
+            jd_text="Build reliable Python services with PostgreSQL.",
+            values_profile="Takes ownership of incidents.",
+            status="open",
+            scoring_config=scoring_config or {},
+        )
+        session.add(position)
+        session.commit()
+        return position.id
+
+
+def _scoring_tc(engine, fake_client, fake_storage):
+    """Return a TestClient whose scoring job is bound to fake_client / fake_storage."""
+
+    def _get_db():
+        with Session(engine) as session:
+            yield session
+
+    app = create_app()
+    app.dependency_overrides[get_db] = _get_db
+
+    sf = sessionmaker(engine)
+
+    def _job():
+        return lambda: _drain(sf, client=fake_client, storage=fake_storage)
+
+    app.dependency_overrides[_SCORING_JOB_DEP] = _job
+
+    return TestClient(app)
+
+
+# ---------------------------------------------------------------------------
+# Step 3: happy path – scoring runs after create
+# ---------------------------------------------------------------------------
+
+
+def test_scoring_runs_after_create_happy_path(migrated_engine, hr):
+    """POST returns 201 (stage new, scoring_status pending); GET after shows scored."""
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    position_id = _position_db(migrated_engine)
+    fake_client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    tc = _scoring_tc(migrated_engine, fake_client, storage)
+
+    r = tc.post(
+        "/api/applications",
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
+        headers=hr["headers"],
+    )
+
+    assert r.status_code == 201, r.text
+    body = r.json()
+    # Response body is generated before background tasks run.
+    assert body["stage"] == "new"
+    assert body["scoring_status"] == "pending"
+
+    # TestClient runs background tasks before post() returns; GET reflects final state.
+    app_id = body["id"]
+    got = tc.get(f"/api/applications/{app_id}", headers=hr["headers"])
+    assert got.status_code == 200
+    assert got.json()["scoring_status"] == "done"
+    assert got.json()["stage"] == "scored"
+
+    # score_hard and highlights are not in the HTTP response; verify via DB row.
+    row = _reload_app(migrated_engine, app_id)
+    assert row.score_hard == 72
+    assert row.highlights is not None
+    assert len(fake_client.calls) == 2  # one scoring call + one highlights call
+
+
+# ---------------------------------------------------------------------------
+# Step 4: below-threshold path
+# ---------------------------------------------------------------------------
+
+
+def test_scoring_below_threshold_after_create(migrated_engine, hr):
+    """With threshold=100, POST triggers scoring that marks the application below_threshold."""
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    # threshold=100 → score 72 is below → no highlights call (1 LLM call total)
+    position_id = _position_db(migrated_engine, scoring_config={"threshold": 100})
+    fake_client = FakeClient(GOOD_SCORES)
+    tc = _scoring_tc(migrated_engine, fake_client, storage)
+
+    r = tc.post(
+        "/api/applications",
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
+        headers=hr["headers"],
+    )
+
+    assert r.status_code == 201, r.text
+    app_id = r.json()["id"]
+    got = tc.get(f"/api/applications/{app_id}", headers=hr["headers"])
+    assert got.json()["scoring_status"] == "done"
+    assert got.json()["stage"] == "below_threshold"
+    assert (
+        len(fake_client.calls) == 1
+    )  # highlights are not generated for failing candidates
+
+
+# ---------------------------------------------------------------------------
+# Step 5a: LLM error – POST still 201; GET shows failed
+# ---------------------------------------------------------------------------
+
+
+def test_scoring_llm_error_still_returns_201_and_marks_failed(migrated_engine, hr):
+    """LLM failure must not block the 201; GET should show scoring_status failed."""
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    position_id = _position_db(migrated_engine)
+    # No tool_use block in response → score_application raises LLMError
+    fake_client = FakeClient()
+    fake_client.messages.responses = [_NO_TOOL_RESPONSE]
+    tc = _scoring_tc(migrated_engine, fake_client, storage)
+
+    r = tc.post(
+        "/api/applications",
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
+        headers=hr["headers"],
+    )
+
+    assert r.status_code == 201, r.text
+    assert r.json()["scoring_status"] == "pending"
+
+    app_id = r.json()["id"]
+    got = tc.get(f"/api/applications/{app_id}", headers=hr["headers"])
+    assert got.json()["scoring_status"] == "failed"
+    assert got.json()["stage"] == "new"
+    row = _reload_app(migrated_engine, app_id)
+    assert row.scoring_error  # non-empty error persisted
+
+
+# ---------------------------------------------------------------------------
+# Step 5b: failed POST must not schedule any scoring job
+# ---------------------------------------------------------------------------
+
+
+def test_scoring_job_not_scheduled_on_failed_post(migrated_engine, hr):
+    """404 and 409 from POST must not trigger any LLM calls."""
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    position_id = _position_db(migrated_engine)
+
+    # 404: unknown candidate
+    missing_client = FakeClient()
+    tc = _scoring_tc(migrated_engine, missing_client, storage)
+    r = tc.post(
+        "/api/applications",
+        json={"candidate_id": 10**9, "position_id": position_id, "source": "manual"},
+        headers=hr["headers"],
+    )
+    assert r.status_code == 404
+    assert missing_client.calls == []
+
+    # First create succeeds; use it to verify that a successful POST DOES trigger
+    # scoring (the contrast that makes the 409 assertion meaningful in GREEN).
+    first_client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    tc1 = _scoring_tc(migrated_engine, first_client, storage)
+    r201 = tc1.post(
+        "/api/applications",
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
+        headers=hr["headers"],
+    )
+    assert r201.status_code == 201
+    app_id = r201.json()["id"]
+    # Verify scoring ran on the happy-path POST (this assertion is the RED failure here).
+    assert (
+        tc1.get(f"/api/applications/{app_id}", headers=hr["headers"]).json()[
+            "scoring_status"
+        ]
+        == "done"
+    )
+
+    # 409: duplicate must not trigger scoring
+    dup_client = FakeClient()
+    tc2 = _scoring_tc(migrated_engine, dup_client, storage)
+    r409 = tc2.post(
+        "/api/applications",
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
+        headers=hr["headers"],
+    )
+    assert r409.status_code == 409
+    assert dup_client.calls == []
+
+
+def test_closed_position_schedules_no_scoring_job(migrated_engine, hr):
+    """422 from a closed-position POST must not trigger any LLM calls."""
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    position_id = _position_db(migrated_engine)
+
+    # Close the position directly in the DB.
+    with Session(migrated_engine) as session:
+        session.get(Position, position_id).status = "closed"
+        session.commit()
+
+    closed_client = FakeClient()
+    tc = _scoring_tc(migrated_engine, closed_client, storage)
+    r = tc.post(
+        "/api/applications",
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
+        headers=hr["headers"],
+    )
+
+    assert r.status_code == 422
+    assert closed_client.calls == []
+
+
+def test_no_text_cv_still_returns_201_and_marks_failed(migrated_engine, hr):
+    """A candidate whose CV has no extractable text: POST 201; GET shows failed."""
+    # cv_scanned.pdf is a valid PDF but contains only a scanned image (no text layer).
+    digest = uuid.uuid4().hex + uuid.uuid4().hex
+    blob_key = f"cv/{digest}.pdf"
+    storage = FakeStorage({blob_key: (FIXTURES / "cv_scanned.pdf").read_bytes()})
+    with Session(migrated_engine) as session:
+        candidate = Candidate(
+            full_name="Ada Lovelace",
+            email=f"ada-{uuid.uuid4().hex[:10]}@example.com",
+            phone="",
+            linkedin_url=None,
+            cv_blob_key=blob_key,
+            cv_sha256=digest,
+            cv_kind="raw",
+            cv_uploaded_at=datetime.now(UTC),
+        )
+        session.add(candidate)
+        session.commit()
+        candidate_id = candidate.id
+
+    position_id = _position_db(migrated_engine)
+    fake_client = FakeClient()  # no scripted responses needed: LLM is never called
+    tc = _scoring_tc(migrated_engine, fake_client, storage)
+
+    r = tc.post(
+        "/api/applications",
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
+        headers=hr["headers"],
+    )
+
+    assert r.status_code == 201, r.text
+    assert r.json()["scoring_status"] == "pending"
+
+    app_id = r.json()["id"]
+    got = tc.get(f"/api/applications/{app_id}", headers=hr["headers"])
+    assert got.status_code == 200
+    assert got.json()["scoring_status"] == "failed"
+    assert got.json()["stage"] == "new"
+    row = _reload_app(migrated_engine, app_id)
+    assert row.scoring_error  # non-empty; LLM was never called
+    assert fake_client.calls == []  # NoTextError is raised before any LLM call
