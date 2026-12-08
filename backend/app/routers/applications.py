@@ -69,6 +69,17 @@ VIEW_FIELDS = (
     "scoring_status",
 )
 
+DETAIL_FIELDS = (
+    "scoring_error",
+    "score_hard",
+    "score_soft",
+    "score_cultural",
+    "score_rationale",
+    "weighted_score",
+    "passed",
+    "highlights",
+)
+
 
 def _view(application: Application) -> dict:
     return {field: getattr(application, field) for field in VIEW_FIELDS}
@@ -132,7 +143,26 @@ def get_application(application_id: int, db: Annotated[Session, Depends(get_db)]
     application = db.get(Application, application_id)
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found")
-    return _view(application)
+    rows = db.execute(
+        select(StageEvent, User)
+        .outerjoin(User, StageEvent.by_user_id == User.id)
+        .where(StageEvent.application_id == application_id)
+        .order_by(StageEvent.at, StageEvent.id)
+    ).all()
+    result = _view(application)
+    result.update({field: getattr(application, field) for field in DETAIL_FIELDS})
+    result["stage_events"] = [
+        {
+            "id": ev.id,
+            "from_stage": ev.from_stage,
+            "to_stage": ev.to_stage,
+            "by_user": user.email if user is not None else None,
+            "reason": ev.reason,
+            "at": ev.at.isoformat(),
+        }
+        for ev, user in rows
+    ]
+    return result
 
 
 @router.post("/applications/{application_id}/rescore")

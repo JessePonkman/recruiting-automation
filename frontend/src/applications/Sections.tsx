@@ -11,9 +11,6 @@ import { ApiError } from "../api/client";
 import type { ScoringConfig } from "../api/positions";
 import { STAGE_LABELS } from "../pipeline/Board";
 
-// Absent from the API response (not supplied yet), as opposed to null (supplied, but empty).
-export const NOT_AVAILABLE = "Not available from API yet";
-
 function Section({ name, children }: { name: string; children: ReactNode }) {
   return (
     <section aria-label={name}>
@@ -24,13 +21,6 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
 }
 
 export function ScoresSection({ application }: { application: ApplicationDetail }) {
-  if (application.score_hard === undefined) {
-    return (
-      <Section name="Scores">
-        <p>{NOT_AVAILABLE}</p>
-      </Section>
-    );
-  }
   if (application.scoring_status === "failed") {
     return (
       <Section name="Scores">
@@ -87,13 +77,6 @@ export function ScoresSection({ application }: { application: ApplicationDetail 
 
 // Same rule as backend threshold.evaluate: weighted >= threshold and hard >= hard_floor.
 export function PassFailSection({ application, config }: { application: ApplicationDetail; config: ScoringConfig }) {
-  if (application.passed === undefined) {
-    return (
-      <Section name="Pass or fail">
-        <p>{NOT_AVAILABLE}</p>
-      </Section>
-    );
-  }
   if (application.passed === null) {
     return (
       <Section name="Pass or fail">
@@ -153,7 +136,6 @@ export function HighlightsSection({ applicationId, stage, stored }: HighlightsPr
   return (
     <Section name="Highlights">
       {error && <p role="alert">{error}</p>}
-      {value === undefined && <p>{NOT_AVAILABLE}</p>}
       {value === null && <p>No highlights yet</p>}
       {value && (
         <HighlightsView highlights={value} onCopyError={() => setError("Could not copy to the clipboard")} />
@@ -205,15 +187,8 @@ function HighlightsView({ highlights, onCopyError }: { highlights: Highlights; o
   );
 }
 
-export function StageHistorySection({ events }: { events: StageEvent[] | null | undefined }) {
-  if (events === undefined) {
-    return (
-      <Section name="Stage history">
-        <p>{NOT_AVAILABLE}</p>
-      </Section>
-    );
-  }
-  if (!events?.length) {
+export function StageHistorySection({ events }: { events: StageEvent[] }) {
+  if (!events.length) {
     return (
       <Section name="Stage history">
         <p>No stage changes yet</p>
