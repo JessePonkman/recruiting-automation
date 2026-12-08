@@ -43,6 +43,7 @@ const passedDetail = {
   referrer: null,
   stage: "shortlisted",
   scoring_status: "done",
+  scoring_error: null,
   score_hard: 80,
   score_soft: 70,
   score_cultural: null,
@@ -57,7 +58,7 @@ const passedDetail = {
   stage_events: [
     { id: 1, from_stage: null, to_stage: "new", by_user: "recruiter@example.com", reason: null, at: "2026-02-01T10:00:00Z" },
     { id: 2, from_stage: "new", to_stage: "scored", by_user: null, reason: null, at: "2026-02-01T10:05:00Z" },
-    { id: 3, from_stage: "scored", to_stage: "shortlisted", by_user: "Ada Recruiter", reason: "strong CV", at: "2026-02-02T09:00:00Z" },
+    { id: 3, from_stage: "scored", to_stage: "shortlisted", by_user: "recruiter2@example.com", reason: "strong CV", at: "2026-02-02T09:00:00Z" },
   ],
 };
 
@@ -69,6 +70,7 @@ const failedDetail = {
   referrer: null,
   stage: "below_threshold",
   scoring_status: "done",
+  scoring_error: null,
   score_hard: 40,
   score_soft: 60,
   score_cultural: null,
@@ -142,7 +144,7 @@ describe("application detail, passed candidate", () => {
 
     const history = section("Stage history");
     expect(within(history).getByText("strong CV")).toBeInTheDocument();
-    expect(within(history).getByText("Ada Recruiter", { exact: false })).toBeInTheDocument();
+    expect(within(history).getByText("recruiter2@example.com", { exact: false })).toBeInTheDocument();
     expect(within(history).getByText("system", { exact: false })).toBeInTheDocument();
   });
 
@@ -220,19 +222,6 @@ describe("application detail, below threshold candidate", () => {
   });
 });
 
-describe("application detail, states the API cannot supply yet", () => {
-  it("says not available from API for scores, pass or fail, highlights and stage history", async () => {
-    stubRoutes(routesFor(baseView));
-    renderAppAt("/applications/3");
-
-    await screen.findByRole("region", { name: "Scores" });
-    for (const name of ["Scores", "Pass or fail", "Highlights", "Stage history"]) {
-      expect(within(section(name)).getByText("Not available from API yet")).toBeInTheDocument();
-    }
-    expect(screen.queryByRole("button", { name: "Generate highlights" })).not.toBeInTheDocument();
-  });
-});
-
 describe("application detail, empty states", () => {
   it("shows not-scored-yet while scoring is pending, and no-highlights and no-history when empty", async () => {
     stubRoutes(
@@ -240,6 +229,7 @@ describe("application detail, empty states", () => {
         ...baseView,
         stage: "new",
         scoring_status: "pending",
+        scoring_error: null,
         score_hard: null,
         score_soft: null,
         score_cultural: null,

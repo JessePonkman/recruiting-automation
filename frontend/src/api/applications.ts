@@ -56,18 +56,16 @@ export interface StageEvent {
   at: string;
 }
 
-// The fields below are not returned by GET /api/applications/{id} yet (T08 view; highlights and
-// scores are on T11/T12/T14). An absent key means "not available from API yet"; null means "empty".
 export interface ApplicationDetail extends Application {
-  scoring_error?: string | null;
-  score_hard?: number | null;
-  score_soft?: number | null;
-  score_cultural?: number | null;
-  score_rationale?: { hard: ScorePlane; soft: ScorePlane; cultural: ScorePlane } | null;
-  weighted_score?: number | null;
-  passed?: boolean | null;
-  highlights?: Highlights | null;
-  stage_events?: StageEvent[] | null;
+  scoring_error: string | null;
+  score_hard: number | null;
+  score_soft: number | null;
+  score_cultural: number | null;
+  score_rationale: { hard: ScorePlane; soft: ScorePlane; cultural: ScorePlane } | null;
+  weighted_score: number | null;
+  passed: boolean | null;
+  highlights: Highlights | null;
+  stage_events: StageEvent[];
 }
 
 export const getApplication = (id: number) => request<ApplicationDetail>(`/api/applications/${id}`);
