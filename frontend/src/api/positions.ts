@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { request, requestBlob } from "./client";
 
 export interface Weights {
   hard: number;
@@ -32,3 +32,21 @@ export const createPosition = (body: PositionInput) =>
 
 export const updatePosition = (id: number, body: PositionInput) =>
   request<Position>(`/api/positions/${id}`, { method: "PUT", body });
+
+export interface BannerInput {
+  jdText: string;
+  style: string;
+  notes: string;
+  references: File[];
+  images: File[];
+}
+
+export function generateBanner(positionId: number, input: BannerInput): Promise<Blob> {
+  const form = new FormData();
+  form.append("jd_text", input.jdText);
+  form.append("style", input.style);
+  form.append("notes", input.notes);
+  for (const ref of input.references) form.append("references", ref);
+  for (const img of input.images) form.append("images", img);
+  return requestBlob(`/api/positions/${positionId}/banner`, { method: "POST", body: form });
+}

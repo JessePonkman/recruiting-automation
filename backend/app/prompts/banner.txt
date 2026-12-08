@@ -1,0 +1,14 @@
+Create a portrait A4 banner (210 x 297 mm, aspect ratio 2:3) for the following job posting.
+
+Job description:
+{jd_text}
+
+Style instructions:
+{style}
+
+Things to keep in mind:
+{notes}
+
+Style references are provided for visual inspiration only. Do not copy any text, facts, names, or logos from the style-reference images.
+
+Must-include images must visibly appear in the banner exactly as supplied.

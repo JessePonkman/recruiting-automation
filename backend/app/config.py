@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
     LLM_MODEL: str = "google_genai:gemini-flash-lite-latest"
+    BANNER_MODEL: str = "google_genai:gemini-3.1-flash-lite-image"
     JWT_SECRET: str = ""
     JWT_EXPIRE_MINUTES: int = 60
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]

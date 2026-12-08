@@ -1,9 +1,12 @@
+import base64
+import io
 from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
 
 from app import llm
+from app.config import Settings
 from app.llm import LLMError, structured
 
 MODEL = "google_genai:gemini-test"
@@ -266,3 +269,296 @@ def test_first_tool_call_is_the_one_used():
     parsed, _ = run(FakeClient(reply))
 
     assert parsed == Candidate(name="Jane", years=6)
+
+
+# ---------------------------------------------------------------------------
+# Step 1: Settings.BANNER_MODEL
+# ---------------------------------------------------------------------------
+
+
+def test_banner_model_default_is_gemini_image(monkeypatch):
+    monkeypatch.delenv("BANNER_MODEL", raising=False)
+    settings = Settings()
+    assert settings.BANNER_MODEL == "google_genai:gemini-3.1-flash-lite-image"
+
+
+def test_banner_model_is_separate_from_llm_model(monkeypatch):
+    monkeypatch.delenv("BANNER_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    settings = Settings()
+    assert settings.BANNER_MODEL != settings.LLM_MODEL
+
+
+def test_banner_model_is_overridden_by_env(monkeypatch):
+    monkeypatch.setenv("BANNER_MODEL", "google_genai:other-image-model")
+    settings = Settings()
+    assert settings.BANNER_MODEL == "google_genai:other-image-model"
+
+
+# ---------------------------------------------------------------------------
+# Steps 2-5: generate_image
+# (lazy imports so the existing structured() tests still run while this is unimplemented)
+# ---------------------------------------------------------------------------
+
+
+def _png_1x1() -> bytes:
+    from PIL import Image
+
+    img = Image.new("RGB", (1, 1), (0, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _jpeg_wh(w: int = 2, h: int = 3) -> bytes:
+    from PIL import Image
+
+    img = Image.new("RGB", (w, h), (255, 128, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+class FakeImageClient:
+    """Minimal fake for a LangChain image-capable chat model."""
+
+    def __init__(self, reply):
+        self._reply = reply
+        self.calls = []
+
+    def invoke(self, messages):
+        self.calls.append(messages)
+        return self._reply
+
+
+def _img_block(mime: str, data: bytes) -> SimpleNamespace:
+    b64 = base64.b64encode(data).decode()
+    return SimpleNamespace(type="image_url", image_url={"url": f"data:{mime};base64,{b64}"})
+
+
+def _txt_block(text: str) -> SimpleNamespace:
+    return SimpleNamespace(type="text", text=text)
+
+
+def _image_reply(mime: str, data: bytes) -> SimpleNamespace:
+    return SimpleNamespace(content=[_img_block(mime, data)])
+
+
+def _run_image(prompt, images=None, client=None, model="google_genai:image-model"):
+    from app.llm import generate_image  # fails until implemented
+
+    return generate_image(prompt, images or [], model=model, client=client)
+
+
+# --- Step 2: basic pass-through and message structure ---
+
+
+def test_generate_image_returns_png_bytes_unchanged():
+    png = _png_1x1()
+    client = FakeImageClient(_image_reply("image/png", png))
+
+    result = _run_image("Design a banner", client=client)
+
+    assert result == png
+
+
+def test_generate_image_sends_text_then_labeled_images_in_order():
+    png = _png_1x1()
+    jpeg = _jpeg_wh(2, 3)
+    client = FakeImageClient(_image_reply("image/png", png))
+
+    _run_image(
+        "Design a banner",
+        images=[("style ref", jpeg, "image/jpeg"), ("logo", png, "image/png")],
+        client=client,
+    )
+
+    (messages,) = client.calls
+    assert len(messages) == 1
+    role, content = messages[0]
+    assert role == "human"
+
+    # Collect type and text/url from each block (handle both dict and SimpleNamespace)
+    def btype(b):
+        return b["type"] if isinstance(b, dict) else b.type
+
+    def btext(b):
+        return b["text"] if isinstance(b, dict) else b.text
+
+    def burl(b):
+        iu = b["image_url"] if isinstance(b, dict) else b.image_url
+        return iu["url"] if isinstance(iu, dict) else iu.url
+
+    types = [btype(b) for b in content]
+    # First block must be the prompt text
+    assert btype(content[0]) == "text"
+    assert btext(content[0]) == "Design a banner"
+    # Then interleaved: text label, image_url — once per image
+    text_blocks = [(i, btext(b)) for i, b in enumerate(content) if btype(b) == "text"]
+    img_blocks = [(i, burl(b)) for i, b in enumerate(content) if btype(b) == "image_url"]
+    assert len(img_blocks) == 2
+    # "style ref" label must come before "logo" label
+    label_positions = {t: i for i, t in text_blocks}
+    assert "style ref" in label_positions
+    assert "logo" in label_positions
+    assert label_positions["style ref"] < label_positions["logo"]
+    # Each label must immediately precede an image_url block
+    for label_pos, label_text in [(label_positions["style ref"], "style ref"), (label_positions["logo"], "logo")]:
+        assert types[label_pos + 1] == "image_url"
+    # Image data URIs contain the correct base64
+    jpeg_b64 = base64.b64encode(jpeg).decode()
+    png_b64 = base64.b64encode(png).decode()
+    urls = [u for _, u in img_blocks]
+    assert any(jpeg_b64 in u for u in urls)
+    assert any(png_b64 in u for u in urls)
+
+
+def test_generate_image_discards_text_blocks_in_reply():
+    png = _png_1x1()
+    client = FakeImageClient(
+        SimpleNamespace(
+            content=[
+                _txt_block("Here is your banner!"),
+                _img_block("image/png", png),
+                _txt_block("I hope you like it."),
+            ]
+        )
+    )
+
+    result = _run_image("banner", client=client)
+
+    assert result == png
+
+
+# --- Step 3: JPEG -> PNG conversion ---
+
+
+def test_generate_image_converts_jpeg_reply_to_png():
+    jpeg = _jpeg_wh(2, 3)
+    client = FakeImageClient(_image_reply("image/jpeg", jpeg))
+
+    result = _run_image("banner", client=client)
+
+    assert result[:8] == b"\x89PNG\r\n\x1a\n", "result must start with the PNG signature"
+
+
+def test_generate_image_jpeg_conversion_preserves_dimensions():
+    from PIL import Image
+
+    jpeg = _jpeg_wh(2, 3)
+    client = FakeImageClient(_image_reply("image/jpeg", jpeg))
+
+    result = _run_image("banner", client=client)
+
+    img = Image.open(io.BytesIO(result))
+    assert img.size == (2, 3)
+
+
+# --- Step 4: LLMError cases ---
+
+
+def test_generate_image_raises_on_text_only_reply():
+    from app.llm import LLMError, generate_image
+
+    client = FakeImageClient(SimpleNamespace(content=[_txt_block("Here is your banner!")]))
+
+    with pytest.raises(LLMError):
+        generate_image("banner", [], model="google_genai:m", client=client)
+
+
+def test_generate_image_raises_on_undecoded_image_bytes():
+    from app.llm import LLMError, generate_image
+
+    # Claims to be a JPEG but the bytes after the header are corrupt
+    corrupt = b"\xff\xd8\xff\xe0" + b"\x00" * 4  # truncated, PIL can't decode
+    b64 = base64.b64encode(corrupt).decode()
+    reply = SimpleNamespace(
+        content=[SimpleNamespace(type="image_url", image_url={"url": f"data:image/jpeg;base64,{b64}"})]
+    )
+    client = FakeImageClient(reply)
+
+    with pytest.raises(LLMError):
+        generate_image("banner", [], model="google_genai:m", client=client)
+
+
+def test_generate_image_raises_on_provider_error():
+    from app.llm import LLMError, generate_image
+
+    class FailingClient:
+        def invoke(self, messages):
+            raise RuntimeError("provider 500")
+
+    with pytest.raises(LLMError):
+        generate_image("banner", [], model="google_genai:m", client=FailingClient())
+
+
+def test_generate_image_raises_for_non_google_provider():
+    from app.llm import LLMError, generate_image
+
+    with pytest.raises(LLMError, match="google_genai"):
+        generate_image("banner", [], model="anthropic:claude-x")
+
+
+def test_generate_image_construction_failure_names_error_type_not_key(monkeypatch):
+    from app.llm import LLMError, generate_image
+
+    def broken(**kwargs):
+        raise ValueError("bad key s3cr3t-value")
+
+    monkeypatch.setitem(llm.CHAT_MODELS, "google_genai", (broken, "GOOGLE_API_KEY"))
+    monkeypatch.setenv("GOOGLE_API_KEY", "s3cr3t-value")
+
+    with pytest.raises(LLMError) as err:
+        generate_image("banner", [], model="google_genai:image-model")
+
+    assert "s3cr3t-value" not in str(err.value)
+    assert "ValueError" in str(err.value)
+
+
+# --- Step 5: client built from BANNER_MODEL with image-specific params ---
+
+
+def test_generate_image_builds_google_genai_client_with_image_params(monkeypatch):
+    from app.llm import generate_image
+
+    builds = []
+
+    def recording_cls(**kwargs):
+        builds.append(kwargs)
+        png = _png_1x1()
+        return FakeImageClient(_image_reply("image/png", png))
+
+    monkeypatch.setitem(llm.CHAT_MODELS, "google_genai", (recording_cls, "GOOGLE_API_KEY"))
+    monkeypatch.setenv("GOOGLE_API_KEY", "g-key")
+    monkeypatch.setenv("BANNER_MODEL", "google_genai:gemini-3.1-flash-lite-image")
+
+    generate_image("banner", [])  # model=None -> reads BANNER_MODEL
+
+    assert len(builds) == 1
+    kw = builds[0]
+    assert kw["model"] == "gemini-3.1-flash-lite-image"
+    assert kw["api_key"] == "g-key"
+    assert "IMAGE" in kw.get("response_modalities", [])
+    assert kw.get("image_config") == {"aspect_ratio": "2:3"}
+    assert "output_mime_type" not in kw
+
+
+# --- string content blocks must not crash with TypeError ---
+
+
+def test_generate_image_raises_llm_error_when_content_is_a_bare_string():
+    from app.llm import LLMError, generate_image
+
+    client = FakeImageClient(SimpleNamespace(content="just text"))
+
+    with pytest.raises(LLMError):
+        generate_image("banner", [], model="google_genai:m", client=client)
+
+
+def test_generate_image_raises_llm_error_when_list_contains_string_parts_only():
+    from app.llm import LLMError, generate_image
+
+    client = FakeImageClient(SimpleNamespace(content=["just text", "more text"]))
+
+    with pytest.raises(LLMError):
+        generate_image("banner", [], model="google_genai:m", client=client)
