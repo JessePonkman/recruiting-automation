@@ -5,13 +5,19 @@ import ssl
 import uuid
 import zipfile
 from email.message import EmailMessage
+from pathlib import Path
 
 import pytest
+from alembic import command
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, FakeClient
 
 from app.email_ingest import ImapMailbox, MailItem, ingest_email, main
-from app.models import Candidate
+from app.llm import structured as llm_structured
+from app.models import Application, Candidate, Position, StageEvent
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def unique_pdf() -> bytes:
@@ -30,10 +36,14 @@ def make_docx() -> bytes:
     return buf.getvalue()
 
 
-def make_mail(uid: str, from_header: str, attachments=()) -> MailItem:
+def make_mail(
+    uid: str, from_header: str, attachments=(), *, subject="My CV", headers=None
+) -> MailItem:
     msg = EmailMessage()
     msg["From"] = from_header
-    msg["Subject"] = "My CV"
+    msg["Subject"] = subject
+    for name, value in (headers or {}).items():
+        msg[name] = value
     msg.set_content("Please find my CV attached.")
     for filename, data in attachments:
         msg.add_attachment(
@@ -70,6 +80,9 @@ class FakeStorage:
             self.fail_next = False
             raise OSError("blob store unavailable")
         self.objects[key] = data
+
+    def get(self, key):
+        return self.objects[key]
 
 
 @pytest.fixture
@@ -416,3 +429,819 @@ def test_ingest_over_imap_stores_the_present_message_and_marks_only_it_read(
     assert len(candidates_by_email(migrated_engine, here)) == 1
     assert candidates_by_email(migrated_engine, gone) == []
     assert imap.seen == {"8"}
+
+
+@pytest.fixture
+def mail_engine(empty_database, alembic_cfg):
+    """Own database per test so drain cannot claim leftover pending rows."""
+    command.upgrade(alembic_cfg(empty_database), "head")
+    return empty_database
+
+
+def sample_pdf() -> bytes:
+    return (FIXTURES / "cv_sample.pdf").read_bytes()
+
+
+def sample_docx() -> bytes:
+    return (FIXTURES / "cv_sample.docx").read_bytes()
+
+
+def add_position(engine, *, status="open") -> int:
+    with Session(engine) as db:
+        position = Position(
+            title="Backend engineer",
+            jd_text="Build reliable Python services with PostgreSQL.",
+            values_profile="Takes ownership of incidents.",
+            status=status,
+            scoring_config={},
+        )
+        db.add(position)
+        db.commit()
+        return position.id
+
+
+def plus(position_id: int) -> str:
+    return f"jobs+{position_id}@company.test"
+
+
+def applications_for(engine, email: str) -> list[Application]:
+    with Session(engine) as db:
+        candidate_ids = select(Candidate.id).where(Candidate.email == email)
+        return list(
+            db.scalars(
+                select(Application)
+                .where(Application.candidate_id.in_(candidate_ids))
+                .order_by(Application.id)
+            )
+        )
+
+
+def stage_events(engine, application_id: int) -> list[StageEvent]:
+    with Session(engine) as db:
+        return list(
+            db.scalars(
+                select(StageEvent)
+                .where(StageEvent.application_id == application_id)
+                .order_by(StageEvent.id)
+            )
+        )
+
+
+def script_llm(monkeypatch, *payloads):
+    """Run the real structured() path with a FakeClient, never a network client."""
+    fake = FakeClient(*payloads)
+
+    def wrapped(prompt, system, schema, model=None, client=None):
+        return llm_structured(
+            prompt, system, schema, model=model, client=client or fake
+        )
+
+    monkeypatch.setattr("app.scoring.structured", wrapped)
+    monkeypatch.setattr("app.highlights.structured", wrapped)
+    return fake
+
+
+def forbid_llm(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("LLM should not be called")
+
+    monkeypatch.setattr("app.scoring.structured", boom)
+    monkeypatch.setattr("app.highlights.structured", boom)
+    monkeypatch.setattr("app.llm.structured", boom)
+
+
+@pytest.mark.parametrize("header", ["To", "Cc", "Delivered-To", "Envelope-To"])
+def test_plus_address_on_recipient_header_opens_an_application(
+    mail_engine, storage, monkeypatch, header
+):
+    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    position_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Ada Lovelace <{email}>",
+                [("cv.pdf", sample_pdf())],
+                headers={header: f"Hiring <{plus(position_id)}>"},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 1
+    assert apps[0].position_id == position_id
+    assert apps[0].source == "email"
+    assert apps[0].referrer is None
+    assert mailbox.read == ["1"]
+
+
+def test_subject_token_does_not_override_the_plus_address(
+    mail_engine, storage, monkeypatch
+):
+    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    plus_id = add_position(mail_engine)
+    subject_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Ada Lovelace <{email}>",
+                [("cv.pdf", sample_pdf())],
+                subject=f"CV [POS-{subject_id}]",
+                headers={"To": plus(plus_id)},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    apps = applications_for(mail_engine, email)
+    assert [app.position_id for app in apps] == [plus_id]
+
+
+def test_subject_token_alone_does_not_open_an_application(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    position_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", unique_pdf())],
+                subject=f"CV [POS-{position_id}]",
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    assert applications_for(mail_engine, email) == []
+    assert mailbox.read == ["1"]
+
+
+def test_mail_without_plus_address_stores_the_candidate_only(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    mailbox = FakeMailbox(
+        [make_mail("1", f"Jane Doe <{email}>", [("cv.pdf", unique_pdf())])]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    assert applications_for(mail_engine, email) == []
+    assert mailbox.read == ["1"]
+
+
+def test_plus_tag_must_be_all_digits(mail_engine, storage, monkeypatch):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    position_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", unique_pdf())],
+                headers={"To": f"jobs+{position_id}abc@company.test"},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    assert applications_for(mail_engine, email) == []
+    assert mailbox.read == ["1"]
+
+
+def test_repeated_plus_address_opens_one_application(
+    mail_engine, storage, monkeypatch, caplog
+):
+    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    position_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Ada Lovelace <{email}>",
+                [("cv.pdf", sample_pdf())],
+                headers={
+                    "To": f"Hiring <{plus(position_id)}>",
+                    "Delivered-To": plus(position_id),
+                },
+            )
+        ]
+    )
+
+    with caplog.at_level("INFO"):
+        run_ingest(mail_engine, storage, mailbox)
+
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 1
+    assert apps[0].position_id == position_id
+    assert "already exists" not in caplog.text
+
+
+def test_two_attachments_open_one_application(
+    mail_engine, storage, monkeypatch, caplog
+):
+    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    position_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Ada Lovelace <{email}>",
+                [("cv.pdf", sample_pdf()), ("cv.docx", sample_docx())],
+                headers={"To": plus(position_id)},
+            )
+        ]
+    )
+
+    with caplog.at_level("INFO"):
+        run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 1
+    assert apps[0].source == "email"
+    assert "already exists" not in caplog.text
+    assert mailbox.read == ["1"]
+
+
+def test_two_distinct_plus_addresses_open_two_applications(
+    mail_engine, storage, monkeypatch
+):
+    script_llm(
+        monkeypatch,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
+    )
+    email = unique_email()
+    first = add_position(mail_engine)
+    second = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Ada Lovelace <{email}>",
+                [("cv.pdf", sample_pdf())],
+                headers={"To": f"{plus(first)}, {plus(second)}"},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 2
+    assert {app.position_id for app in apps} == {first, second}
+    assert {app.source for app in apps} == {"email"}
+    assert all(app.referrer is None for app in apps)
+    assert {app.scoring_status for app in apps} == {"done"}
+
+
+def test_open_position_is_scored_by_the_existing_drain(
+    mail_engine, storage, monkeypatch
+):
+    fake = script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    position_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Ada Lovelace <{email}>",
+                [("cv.pdf", sample_pdf())],
+                headers={"To": plus(position_id)},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 1
+    app = apps[0]
+    assert app.source == "email"
+    assert app.referrer is None
+    assert app.scoring_status == "done"
+    assert app.stage == "scored"
+    assert app.score_hard == 72
+    assert app.highlights is not None
+    events = stage_events(mail_engine, app.id)
+    assert [
+        (event.from_stage, event.to_stage, event.by_user_id) for event in events
+    ] == [
+        (None, "new", None),
+        ("new", "scored", None),
+    ]
+    assert len(fake.calls) == 2
+    assert mailbox.read == ["1"]
+
+
+def test_cli_once_plus_address_opens_application_and_scores_it(
+    mail_engine, storage, imap, monkeypatch
+):
+    set_imap_env(monkeypatch)
+    fake = script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    position_id = add_position(mail_engine)
+    imap.messages["1"] = make_mail(
+        "1",
+        f"Ada Lovelace <{email}>",
+        [("cv.pdf", sample_pdf())],
+        headers={"To": plus(position_id)},
+    ).raw
+
+    code = main(
+        ["--once"],
+        session_factory=lambda: Session(mail_engine),
+        storage=storage,
+    )
+
+    assert code == 0
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 1
+    app = apps[0]
+    assert app.position_id == position_id
+    assert app.source == "email"
+    assert app.referrer is None
+    assert app.scoring_status == "done"
+    assert app.stage == "scored"
+    assert app.score_hard == 72
+    assert app.highlights is not None
+    events = stage_events(mail_engine, app.id)
+    assert [
+        (event.from_stage, event.to_stage, event.by_user_id) for event in events
+    ] == [
+        (None, "new", None),
+        ("new", "scored", None),
+    ]
+    assert imap.seen == {"1"}
+    assert len(fake.calls) == 2
+
+
+def test_unknown_position_is_logged_and_marked_read(
+    mail_engine, storage, caplog, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    missing = 10**9
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", unique_pdf())],
+                headers={"To": plus(missing)},
+            )
+        ]
+    )
+
+    with caplog.at_level("INFO"):
+        run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    assert applications_for(mail_engine, email) == []
+    assert mailbox.read == ["1"]
+    assert "not found" in caplog.text
+    assert str(missing) in caplog.text
+
+
+def test_closed_position_is_logged_and_marked_read(
+    mail_engine, storage, caplog, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    position_id = add_position(mail_engine, status="closed")
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", unique_pdf())],
+                headers={"To": plus(position_id)},
+            )
+        ]
+    )
+
+    with caplog.at_level("INFO"):
+        run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    assert applications_for(mail_engine, email) == []
+    assert mailbox.read == ["1"]
+    assert "is closed" in caplog.text
+    assert str(position_id) in caplog.text
+
+
+def test_plus_address_without_a_usable_cv_is_left_unread(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    bare = unique_email()
+    noted = unique_email()
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Jane Doe <{bare}>",
+                headers={"To": "jobs+12@company.test"},
+            ),
+            make_mail(
+                "2",
+                f"Notes <{noted}>",
+                [("notes.txt", b"just some text")],
+                headers={"Delivered-To": "jobs+12@company.test"},
+            ),
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert candidates_by_email(mail_engine, bare) == []
+    assert candidates_by_email(mail_engine, noted) == []
+    assert applications_for(mail_engine, bare) == []
+    assert mailbox.read == []
+
+
+def test_existing_application_is_logged_and_the_poll_continues(
+    mail_engine, storage, caplog, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    pdf = unique_pdf()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox([make_mail("1", f"Jane Doe <{email}>", [("cv.pdf", pdf)])]),
+    )
+    position_id = add_position(mail_engine)
+    (candidate,) = candidates_by_email(mail_engine, email)
+    with Session(mail_engine) as db:
+        db.add(
+            Application(
+                candidate_id=candidate.id,
+                position_id=position_id,
+                source="email",
+                referrer=None,
+                stage="scored",
+                scoring_status="done",
+            )
+        )
+        db.commit()
+    other = unique_email()
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "9",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", pdf)],
+                headers={"To": plus(position_id)},
+            ),
+            make_mail("10", f"Max Roe <{other}>", [("cv.pdf", unique_pdf())]),
+        ]
+    )
+
+    with caplog.at_level("INFO"):
+        run_ingest(mail_engine, storage, mailbox)
+
+    assert "already exists" in caplog.text
+    assert mailbox.read == ["9", "10"]
+    assert len(applications_for(mail_engine, email)) == 1
+    assert len(candidates_by_email(mail_engine, other)) == 1
+
+
+def test_duplicate_candidate_can_apply_to_another_open_position(
+    mail_engine, storage, monkeypatch
+):
+    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    pdf = sample_pdf()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox([make_mail("1", f"Jane Doe <{email}>", [("cv.pdf", pdf)])]),
+    )
+    position_id = add_position(mail_engine)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "2",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", pdf)],
+                headers={"Cc": plus(position_id)},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 1
+    assert apps[0].position_id == position_id
+    assert apps[0].source == "email"
+    assert apps[0].referrer is None
+    assert apps[0].scoring_status == "done"
+    assert mailbox.read == ["2"]
+
+
+def test_plus_tag_bigger_than_int4_is_an_unknown_position(
+    mail_engine, storage, caplog, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    huge = 2_147_483_648
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", unique_pdf())],
+                headers={"To": f"jobs+{huge}@company.test"},
+            )
+        ]
+    )
+
+    with caplog.at_level("INFO"):
+        run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    assert applications_for(mail_engine, email) == []
+    assert mailbox.read == ["1"]
+    assert "not found" in caplog.text
+    assert str(huge) in caplog.text
+
+
+def test_non_ascii_digit_plus_tag_is_not_a_position(mail_engine, storage, monkeypatch):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Jane Doe <{email}>",
+                [("cv.pdf", unique_pdf())],
+                headers={"To": "jobs+\uff11\uff12@company.test"},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert len(candidates_by_email(mail_engine, email)) == 1
+    assert applications_for(mail_engine, email) == []
+    assert mailbox.read == ["1"]
+
+
+def test_mail_without_plus_address_does_not_score_pending_applications(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    email = unique_email()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox(
+            [make_mail("1", f"Jane Doe <{email}>", [("cv.pdf", unique_pdf())])]
+        ),
+    )
+    position_id = add_position(mail_engine)
+    (candidate,) = candidates_by_email(mail_engine, email)
+    with Session(mail_engine) as db:
+        application = Application(
+            candidate_id=candidate.id,
+            position_id=position_id,
+            source="manual",
+            referrer=None,
+            stage="new",
+            scoring_status="pending",
+        )
+        db.add(application)
+        db.commit()
+        application_id = application.id
+    mailbox = FakeMailbox(
+        [make_mail("2", f"Jane Doe <{email}>", [("other.pdf", unique_pdf())])]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    with Session(mail_engine) as db:
+        saved = db.get(Application, application_id)
+    assert saved.scoring_status == "pending"
+    assert saved.stage == "new"
+    assert mailbox.read == ["2"]
+
+
+def _pending_application(engine, candidate_id: int, position_id: int) -> int:
+    with Session(engine) as db:
+        application = Application(
+            candidate_id=candidate_id,
+            position_id=position_id,
+            source="manual",
+            referrer=None,
+            stage="new",
+            scoring_status="pending",
+        )
+        db.add(application)
+        db.commit()
+        return application.id
+
+
+def _scoring(engine, application_id: int) -> tuple[str, str]:
+    with Session(engine) as db:
+        application = db.get(Application, application_id)
+        return application.scoring_status, application.stage
+
+
+def test_max_int4_position_id_still_opens_an_application(
+    mail_engine, storage, monkeypatch
+):
+    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    email = unique_email()
+    position_id = 2_147_483_647
+    with Session(mail_engine) as db:
+        db.add(
+            Position(
+                id=position_id,
+                title="Backend engineer",
+                jd_text="Build reliable Python services with PostgreSQL.",
+                values_profile="Takes ownership of incidents.",
+                status="open",
+                scoring_config={},
+            )
+        )
+        db.commit()
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "1",
+                f"Ada Lovelace <{email}>",
+                [("cv.pdf", sample_pdf())],
+                headers={"To": plus(position_id)},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    apps = applications_for(mail_engine, email)
+    assert len(apps) == 1
+    assert apps[0].position_id == position_id
+    assert apps[0].scoring_status == "done"
+
+
+def test_unknown_position_does_not_drain_other_pending_work(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    holder = unique_email()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox([make_mail("1", f"Ada <{holder}>", [("cv.pdf", unique_pdf())])]),
+    )
+    open_id = add_position(mail_engine)
+    (candidate,) = candidates_by_email(mail_engine, holder)
+    pending_id = _pending_application(mail_engine, candidate.id, open_id)
+    stranger = unique_email()
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "2",
+                f"Bea <{stranger}>",
+                [("cv.pdf", unique_pdf())],
+                headers={"To": plus(10**9)},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert _scoring(mail_engine, pending_id) == ("pending", "new")
+    assert mailbox.read == ["2"]
+
+
+def test_closed_position_does_not_drain_other_pending_work(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    holder = unique_email()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox([make_mail("1", f"Ada <{holder}>", [("cv.pdf", unique_pdf())])]),
+    )
+    open_id = add_position(mail_engine)
+    (candidate,) = candidates_by_email(mail_engine, holder)
+    pending_id = _pending_application(mail_engine, candidate.id, open_id)
+    closed_id = add_position(mail_engine, status="closed")
+    stranger = unique_email()
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "2",
+                f"Bea <{stranger}>",
+                [("cv.pdf", unique_pdf())],
+                headers={"To": plus(closed_id)},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert _scoring(mail_engine, pending_id) == ("pending", "new")
+    assert applications_for(mail_engine, stranger) == []
+    assert mailbox.read == ["2"]
+
+
+def test_duplicate_application_does_not_drain_other_pending_work(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    first = unique_email()
+    pdf = unique_pdf()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox([make_mail("1", f"Ada <{first}>", [("cv.pdf", pdf)])]),
+    )
+    position_id = add_position(mail_engine)
+    (candidate,) = candidates_by_email(mail_engine, first)
+    with Session(mail_engine) as db:
+        db.add(
+            Application(
+                candidate_id=candidate.id,
+                position_id=position_id,
+                source="email",
+                referrer=None,
+                stage="scored",
+                scoring_status="done",
+            )
+        )
+        db.commit()
+    other = unique_email()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox([make_mail("2", f"Bea <{other}>", [("cv.pdf", unique_pdf())])]),
+    )
+    (other_candidate,) = candidates_by_email(mail_engine, other)
+    other_position = add_position(mail_engine)
+    pending_id = _pending_application(mail_engine, other_candidate.id, other_position)
+    mailbox = FakeMailbox(
+        [
+            make_mail(
+                "3",
+                f"Ada <{first}>",
+                [("cv.pdf", pdf)],
+                headers={"To": plus(position_id)},
+            )
+        ]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert _scoring(mail_engine, pending_id) == ("pending", "new")
+    assert len(applications_for(mail_engine, first)) == 1
+    assert mailbox.read == ["3"]
+
+
+def test_unusable_message_does_not_drain_pending_work(
+    mail_engine, storage, monkeypatch
+):
+    forbid_llm(monkeypatch)
+    holder = unique_email()
+    run_ingest(
+        mail_engine,
+        storage,
+        FakeMailbox([make_mail("1", f"Ada <{holder}>", [("cv.pdf", unique_pdf())])]),
+    )
+    position_id = add_position(mail_engine)
+    (candidate,) = candidates_by_email(mail_engine, holder)
+    pending_id = _pending_application(mail_engine, candidate.id, position_id)
+    mailbox = FakeMailbox(
+        [make_mail("2", f"Bea <{unique_email()}>", headers={"To": plus(position_id)})]
+    )
+
+    run_ingest(mail_engine, storage, mailbox)
+
+    assert _scoring(mail_engine, pending_id) == ("pending", "new")
+    assert mailbox.read == []

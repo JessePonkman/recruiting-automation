@@ -1,5 +1,9 @@
 """Worker: turn CVs sent to an HR inbox into candidates, via the same store_cv path as the upload endpoints.
 
+A recipient plus-address (local-part +<position id> on To, Cc, Delivered-To, or
+Envelope-To) also opens an application with source email and scores it with
+worker.drain. No plus-address keeps the candidate-only behavior.
+
 Run: python -m app.email_ingest [--once] [--every SECONDS]
 """
 
@@ -14,15 +18,21 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from email.header import decode_header, make_header
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 from typing import Self
 
 from fastapi import UploadFile
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.db import session_maker
+from app.models import Application, Position, StageEvent
 from app.routers.candidates import CvRejected, DuplicateCv, get_storage, store_cv
+
+# position.id is int4; a longer digit tag is an unknown id, not a query
+_MAX_POSITION_ID = 2_147_483_647
+_RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "Envelope-To")
 
 log = logging.getLogger(__name__)
 
@@ -86,13 +96,30 @@ def mailbox_from_settings(settings: Settings) -> ImapMailbox:
     )
 
 
-def _ingest_message(db: Session, storage, item: MailItem) -> bool:
-    """Store every usable CV in the message. True if at least one was stored or was already a candidate."""
-    msg = email.message_from_bytes(item.raw)
-    name, address = parseaddr(msg.get("From", ""))
-    full_name = str(make_header(decode_header(name)))
-    handled = False
-    for part in msg.walk():
+def _sender(message) -> tuple[str, str]:
+    name, address = parseaddr(message.get("From", ""))
+    return str(make_header(decode_header(name))), address
+
+
+def _position_ids(message) -> list[int]:
+    headers: list[str] = []
+    for name in _RECIPIENT_HEADERS:
+        headers.extend(message.get_all(name, []))
+    found: list[int] = []
+    for _display, address in getaddresses(headers):
+        tag = address.split("@", 1)[0].partition("+")[2]
+        if not (tag.isascii() and tag.isdigit()):
+            continue
+        position_id = int(tag)
+        if position_id not in found:
+            found.append(position_id)
+    return found
+
+
+def _stored_candidate_ids(db: Session, storage, message, item: MailItem) -> list[int]:
+    full_name, address = _sender(message)
+    found: list[int] = []
+    for part in message.walk():
         filename = part.get_filename()
         if part.is_multipart() or not filename:
             continue
@@ -100,34 +127,111 @@ def _ingest_message(db: Session, storage, item: MailItem) -> bool:
             file=io.BytesIO(part.get_payload(decode=True) or b""), filename=filename
         )
         try:
-            store_cv(db, storage, upload, full_name, address)
-        except DuplicateCv as e:
+            candidate = store_cv(db, storage, upload, full_name, address)
+        except DuplicateCv as exc:
             log.info(
                 "message %s: %s is a duplicate of candidate %s, skipped",
                 item.uid,
                 filename,
-                e.candidate_id,
+                exc.candidate_id,
             )
-        except CvRejected as e:
-            log.info("message %s: %s skipped (%s)", item.uid, filename, e.reason)
+            found.append(exc.candidate_id)
+        except CvRejected as exc:
+            log.info("message %s: %s skipped (%s)", item.uid, filename, exc.reason)
+        else:
+            found.append(candidate.id)
+    return found
+
+
+def _open_application(
+    db: Session, candidate_id: int, position_id: int, uid: str
+) -> bool:
+    position = None if position_id > _MAX_POSITION_ID else db.get(Position, position_id)
+    if position is None:
+        log.info(
+            "message %s: position %s not found, no application created",
+            uid,
+            position_id,
+        )
+        return False
+    if position.status == "closed":
+        log.info(
+            "message %s: position %s is closed, no application created",
+            uid,
+            position_id,
+        )
+        return False
+    application = Application(
+        candidate_id=candidate_id,
+        position_id=position_id,
+        source="email",
+        referrer=None,
+        stage="new",
+        scoring_status="pending",
+    )
+    try:
+        db.add(application)
+        db.flush()
+        db.add(
+            StageEvent(application_id=application.id, to_stage="new", by_user_id=None)
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        log.info(
+            "message %s: application already exists for candidate %s and position %s",
+            uid,
+            candidate_id,
+            position_id,
+        )
+        return False
+    return True
+
+
+def _open_for_message(db: Session, message, candidate_ids: list[int], uid: str) -> bool:
+    opened = False
+    seen: set[int] = set()
+    for candidate_id in candidate_ids:
+        if candidate_id in seen:
             continue
-        handled = True
-    if not handled:
+        seen.add(candidate_id)
+        for position_id in _position_ids(message):
+            if _open_application(db, candidate_id, position_id, uid):
+                opened = True
+    return opened
+
+
+def _ingest_message(db: Session, storage, item: MailItem) -> tuple[bool, bool]:
+    """Store every usable CV. Returns (handled, opened an application)."""
+    message = email.message_from_bytes(item.raw)
+    candidate_ids = _stored_candidate_ids(db, storage, message, item)
+    if not candidate_ids:
         log.info("message %s: no usable PDF/DOCX attachment, left unread", item.uid)
-    return handled
+        return False, False
+    return True, _open_for_message(db, message, candidate_ids, item.uid)
+
+
+def _score_opened(db: Session, storage) -> None:
+    from app.worker import drain
+
+    drain(sessionmaker(bind=db.get_bind()), storage=storage)
 
 
 def ingest_email(db: Session, storage, mailbox) -> None:
     """One poll. A message is marked read only once its CV is stored or known; anything else stays unread."""
+    opened_any = False
     for item in mailbox.unread():
         try:
-            handled = _ingest_message(db, storage, item)
+            handled, opened = _ingest_message(db, storage, item)
         except Exception:
             db.rollback()
             log.exception("message %s failed, left unread for the next poll", item.uid)
             continue
+        opened_any = opened_any or opened
         if handled:
             mailbox.mark_read(item.uid)
+    if opened_any:
+        _score_opened(db, storage)
 
 
 def main(argv=None, *, session_factory=None, storage=None, sleep=time.sleep) -> int:
