@@ -33,6 +33,50 @@ describe("candidates list", () => {
     expect(await screen.findByRole("link", { name: "Ana Diaz" })).toHaveAttribute("href", "/candidates/1");
   });
 
+  it("shows 'Unnamed candidate' as a link when full_name is empty", async () => {
+    stubApi(({ path }: { path: string }) => {
+      if (path !== "/api/candidates") return { status: 404 };
+      return {
+        body: {
+          items: [
+            { id: 42, full_name: "", email: "noname@example.com", phone: "", linkedin_url: null, cv_sha256: "z", cv_uploaded_at: "2026-01-01T00:00:00Z" },
+          ],
+          total: 1,
+          limit: 100,
+          offset: 0,
+        },
+      };
+    });
+    renderAppAt("/candidates");
+
+    expect(await screen.findByRole("link", { name: "Unnamed candidate" })).toHaveAttribute(
+      "href",
+      "/candidates/42",
+    );
+  });
+
+  it("shows 'Unnamed candidate' as a link when full_name is whitespace-only", async () => {
+    stubApi(({ path }: { path: string }) => {
+      if (path !== "/api/candidates") return { status: 404 };
+      return {
+        body: {
+          items: [
+            { id: 99, full_name: "   ", email: "ws@example.com", phone: "", linkedin_url: null, cv_sha256: "w", cv_uploaded_at: "2026-01-01T00:00:00Z" },
+          ],
+          total: 1,
+          limit: 100,
+          offset: 0,
+        },
+      };
+    });
+    renderAppAt("/candidates");
+
+    expect(await screen.findByRole("link", { name: "Unnamed candidate" })).toHaveAttribute(
+      "href",
+      "/candidates/99",
+    );
+  });
+
   it("searches by name and shows only the matching candidates", async () => {
     const fetchMock = stubApi(listHandler);
     renderAppAt("/candidates");
