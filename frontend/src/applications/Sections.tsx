@@ -194,7 +194,13 @@ const VERDICT_LABELS: Record<string, string> = {
   unknown: "Can't tell",
 };
 
-export function TriageSection({ triage }: { triage: TriageResult | null | undefined }) {
+const OUTCOME_LABELS: Record<string, string> = {
+  passed: "Passed",
+  rejected: "Rejected",
+  needs_review: "Needs review",
+};
+
+export function TriageSection({ triage, stage }: { triage: TriageResult | null | undefined; stage?: Stage }) {
   if (triage == null) {
     return (
       <Section name="Triage">
@@ -202,17 +208,19 @@ export function TriageSection({ triage }: { triage: TriageResult | null | undefi
       </Section>
     );
   }
+  const showOutcome = !(triage.outcome === "needs_review" && stage !== "needs_review");
+  const outcomeLabel = OUTCOME_LABELS[triage.outcome] ?? triage.outcome;
   if (triage.filters.length === 0) {
     return (
       <Section name="Triage">
         <p>No must-haves found in the job description</p>
-        <p>Outcome: {triage.outcome}</p>
+        {showOutcome && <p>Outcome: {outcomeLabel}</p>}
       </Section>
     );
   }
   return (
     <Section name="Triage">
-      <p>Outcome: {triage.outcome}</p>
+      {showOutcome && <p>Outcome: {outcomeLabel}</p>}
       <ul>
         {triage.filters.map((filter, i) => (
           <li key={i}>
