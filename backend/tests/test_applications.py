@@ -12,6 +12,7 @@ from test_scoring import (
     FIXTURES,
     GOOD_HIGHLIGHTS,
     GOOD_SCORES,
+    TRIAGE_PASS,
     FakeClient,
     FakeStorage,
     text_only,
@@ -634,7 +635,8 @@ def test_scoring_runs_after_create_happy_path(migrated_engine, hr):
     """POST returns 201 (stage new, scoring_status pending); GET after shows scored."""
     candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
     position_id = _position_db(migrated_engine)
-    fake_client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    # TRIAGE_PASS prepended: after implementation calls = [triage, scoring, highlights].
+    fake_client = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     tc = _scoring_tc(migrated_engine, fake_client, storage)
 
     r = tc.post(
@@ -664,7 +666,8 @@ def test_scoring_runs_after_create_happy_path(migrated_engine, hr):
     row = _reload_app(migrated_engine, app_id)
     assert row.score_hard == 72
     assert row.highlights is not None
-    assert len(fake_client.calls) == 2  # one scoring call + one highlights call
+    assert row.triage is not None  # RED: AttributeError – triage not wired in
+    assert len(fake_client.calls) == 3  # triage + scoring + highlights
 
 
 # ---------------------------------------------------------------------------
@@ -675,9 +678,10 @@ def test_scoring_runs_after_create_happy_path(migrated_engine, hr):
 def test_scoring_below_threshold_after_create(migrated_engine, hr):
     """With threshold=100, POST triggers scoring that marks the application below_threshold."""
     candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
-    # threshold=100 → score 72 is below → no highlights call (1 LLM call total)
+    # threshold=100 → score 72 is below → no highlights call (2 LLM calls: triage + scoring)
     position_id = _position_db(migrated_engine, scoring_config={"threshold": 100})
-    fake_client = FakeClient(GOOD_SCORES)
+    # TRIAGE_PASS prepended: after implementation calls = [triage, scoring].
+    fake_client = FakeClient(TRIAGE_PASS, GOOD_SCORES)
     tc = _scoring_tc(migrated_engine, fake_client, storage)
 
     r = tc.post(
@@ -695,9 +699,9 @@ def test_scoring_below_threshold_after_create(migrated_engine, hr):
     got = tc.get(f"/api/applications/{app_id}", headers=hr["headers"])
     assert got.json()["scoring_status"] == "done"
     assert got.json()["stage"] == "below_threshold"
-    assert (
-        len(fake_client.calls) == 1
-    )  # highlights are not generated for failing candidates
+    row = _reload_app(migrated_engine, app_id)
+    assert row.triage is not None  # RED: AttributeError
+    assert len(fake_client.calls) == 2  # triage + scoring (no highlights for failing)
 
 
 # ---------------------------------------------------------------------------
@@ -758,7 +762,8 @@ def test_scoring_job_not_scheduled_on_failed_post(migrated_engine, hr):
 
     # First create succeeds; use it to verify that a successful POST DOES trigger
     # scoring (the contrast that makes the 409 assertion meaningful in GREEN).
-    first_client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    # Triage runs first, so the client needs TRIAGE_PASS prepended.
+    first_client = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     tc1 = _scoring_tc(migrated_engine, first_client, storage)
     r201 = tc1.post(
         "/api/applications",
@@ -1080,3 +1085,170 @@ def test_stage_move_response_has_only_view_keys(client, hr, migrated_engine):
     assert not extra, f"unexpected keys in stage-move response: {extra}"
     missing = _VIEW_KEYS - set(r.json().keys())
     assert not missing, f"missing keys in stage-move response: {missing}"
+
+
+# ---------------------------------------------------------------------------
+# Step 9: GET /applications/{id} returns `triage`; ?stage=needs_review filters
+# ---------------------------------------------------------------------------
+
+
+def _set_triage(engine, application_id, triage_dict):
+    """Set the triage JSONB column directly (fails in RED: column does not exist)."""
+    with Session(engine) as session:
+        app = session.get(Application, application_id)
+        app.triage = triage_dict  # RED: AttributeError – triage column absent
+        session.commit()
+
+
+def test_detail_returns_triage_field_when_set(client, hr, migrated_engine):
+    """Step 9: GET /api/applications/{id} must include a 'triage' key.
+
+    RED failure: either AttributeError from _set_triage (triage column absent)
+    or 'triage' missing from the response (DETAIL_FIELDS not updated yet).
+    """
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    triage_data = {"outcome": "passed", "filters": [], "model_version": "test-model"}
+    _set_triage(migrated_engine, app["id"], triage_data)  # RED: AttributeError
+
+    detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
+
+    assert "triage" in detail, f"'triage' key missing from detail response: {list(detail.keys())}"
+    assert detail["triage"]["outcome"] == "passed"
+
+
+def test_detail_returns_null_triage_when_not_set(client, hr, migrated_engine):
+    """Step 9: GET returns triage=null when no triage has been run yet.
+
+    RED failure: 'triage' key missing from response (DETAIL_FIELDS not updated).
+    """
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
+
+    assert "triage" in detail, f"'triage' key missing from detail response: {list(detail.keys())}"
+    assert detail["triage"] is None
+
+
+def test_list_filters_by_needs_review_stage(client, hr, migrated_engine):
+    """Step 9: GET /applications?stage=needs_review returns only needs_review applications.
+
+    RED failure: 422 because 'needs_review' is not in STAGES (Literal validation rejects it).
+    """
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], "needs_review")  # RED: Postgres enum violation
+
+    r = client.get("/api/applications?stage=needs_review", headers=hr["headers"])
+
+    assert r.status_code == 200, r.text  # RED: 422 because needs_review not in STAGES
+    ids = [a["id"] for a in r.json()]
+    assert app["id"] in ids
+
+
+# ---------------------------------------------------------------------------
+# Step 10: HR resolves needs_review → new (requires reason; re-queues scoring; skips triage)
+# ---------------------------------------------------------------------------
+
+
+def _set_needs_review_with_triage(engine, application_id):
+    """Move an application to needs_review and set a triage dict (fails in RED)."""
+    with Session(engine) as session:
+        app = session.get(Application, application_id)
+        app.stage = "needs_review"  # RED: Postgres enum violation (enum value absent)
+        app.triage = {               # RED: AttributeError (triage column absent)
+            "outcome": "needs_review",
+            "filters": [{"requirement": "Inglés avanzado", "verdict": "unknown", "evidence": []}],
+            "model_version": "test-model",
+        }
+        session.commit()
+
+
+def test_needs_review_to_new_requires_reason(client, hr, migrated_engine):
+    """Step 10: POST /stage {to_stage:'new'} from needs_review is 422 without reason.
+
+    RED failure: _set_needs_review_with_triage raises (Postgres enum or AttributeError).
+    """
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_needs_review_with_triage(migrated_engine, app["id"])  # RED: DB/attribute error
+
+    # Without reason → 422
+    r_no_reason = _move(client, hr, app["id"], "new")
+    assert r_no_reason.status_code == 422
+
+    # With reason → 200
+    r_with_reason = _move(client, hr, app["id"], "new", reason="confirmed in interview")
+    assert r_with_reason.status_code == 200
+    assert r_with_reason.json()["stage"] == "new"
+
+
+def test_needs_review_to_new_sets_scoring_pending_and_schedules_job(
+    migrated_engine, hr
+):
+    """Step 10: move needs_review → new sets scoring_status=pending and runs the scoring job.
+
+    After the move and worker drain (with only a scoring reply, no triage reply),
+    the stage is scored/below_threshold and the client got no triage call.
+
+    RED failure: _set_needs_review_with_triage raises.
+    """
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    position_id = _position_db(migrated_engine)
+
+    # Create app normally.
+    plain_client = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    tc_create = _scoring_tc(migrated_engine, plain_client, storage)
+    r201 = tc_create.post(
+        "/api/applications",
+        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        headers=hr["headers"],
+    )
+    assert r201.status_code == 201
+    app_id = r201.json()["id"]
+
+    # Force the application into needs_review with triage saved.
+    _set_needs_review_with_triage(migrated_engine, app_id)  # RED: raises
+    _set_scoring(migrated_engine, app_id, "done")
+
+    # Only 1 scripted reply: scoring (no triage, since triage is already saved).
+    rescore_client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    tc_move = _scoring_tc(migrated_engine, rescore_client, storage)
+    r_move = tc_move.post(
+        f"/api/applications/{app_id}/stage",
+        json={"to_stage": "new", "reason": "confirmed English in interview"},
+        headers=hr["headers"],
+    )
+    assert r_move.status_code == 200  # RED: 422 (not allowed from needs_review to new)
+
+    row = _reload_app(migrated_engine, app_id)
+    assert row.stage in ("scored", "below_threshold")
+    assert row.scoring_status == "done"
+    # Triage dict unchanged (not re-run).
+    assert row.triage is not None
+    assert row.triage["outcome"] == "needs_review"
+    # Only scoring (+ highlights) calls, no triage call.
+    assert len(rescore_client.calls) == 2
+
+
+def test_needs_review_to_rejected_still_works(client, hr, migrated_engine):
+    """Step 10: needs_review → rejected works through the existing 'any stage → rejected' rule.
+
+    RED failure: _set_needs_review_with_triage raises.
+    """
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_needs_review_with_triage(migrated_engine, app["id"])  # RED: raises
+
+    r = _move(client, hr, app["id"], "rejected")
+    assert r.status_code == 200
+    assert r.json()["stage"] == "rejected"
+
+
+def test_needs_review_to_other_stage_returns_422(client, hr, migrated_engine):
+    """Step 10: any move out of needs_review other than 'new' or 'rejected' returns 422.
+
+    RED failure: _set_needs_review_with_triage raises.
+    """
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_needs_review_with_triage(migrated_engine, app["id"])  # RED: raises
+
+    for to_stage in ["scored", "shortlisted", "interview", "hired"]:
+        r = _move(client, hr, app["id"], to_stage)
+        assert r.status_code == 422, f"expected 422 for needs_review → {to_stage}"

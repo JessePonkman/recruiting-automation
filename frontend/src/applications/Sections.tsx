@@ -6,6 +6,7 @@ import {
   type ScorePlane,
   type StageEvent,
   type Stage,
+  type TriageResult,
 } from "../api/applications";
 import { ApiError } from "../api/client";
 import type { ScoringConfig } from "../api/positions";
@@ -184,6 +185,49 @@ function HighlightsView({ highlights, onCopyError }: { highlights: Highlights; o
         ))}
       </ol>
     </>
+  );
+}
+
+const VERDICT_LABELS: Record<string, string> = {
+  met: "Met",
+  not_met: "Not met",
+  unknown: "Can't tell",
+};
+
+export function TriageSection({ triage }: { triage: TriageResult | null | undefined }) {
+  if (triage == null) {
+    return (
+      <Section name="Triage">
+        <p>Not triaged yet</p>
+      </Section>
+    );
+  }
+  if (triage.filters.length === 0) {
+    return (
+      <Section name="Triage">
+        <p>No must-haves found in the job description</p>
+        <p>Outcome: {triage.outcome}</p>
+      </Section>
+    );
+  }
+  return (
+    <Section name="Triage">
+      <p>Outcome: {triage.outcome}</p>
+      <ul>
+        {triage.filters.map((filter, i) => (
+          <li key={i}>
+            <strong>{filter.requirement}</strong>: <span>{VERDICT_LABELS[filter.verdict] ?? filter.verdict}</span>
+            {filter.evidence.length > 0 && (
+              <ul>
+                {filter.evidence.map((e, j) => (
+                  <li key={j}>{e}</li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

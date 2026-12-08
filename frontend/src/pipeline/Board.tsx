@@ -5,6 +5,7 @@ import { MoveReasonForm } from "./MoveReasonForm";
 
 export const STAGE_LABELS: Record<Stage, string> = {
   new: "New",
+  needs_review: "Needs review",
   scored: "Scored",
   below_threshold: "Below threshold",
   shortlisted: "Shortlisted",
@@ -25,8 +26,11 @@ export function Board({ applications, names, onMove }: Props) {
   const [pending, setPending] = useState<{ application: Application; to: Stage } | null>(null);
 
   function choose(application: Application, to: Stage) {
-    if (application.stage === "below_threshold") setPending({ application, to });
-    else onMove(application, to);
+    if (application.stage === "below_threshold" || application.stage === "needs_review") {
+      setPending({ application, to });
+    } else {
+      onMove(application, to);
+    }
   }
 
   return (

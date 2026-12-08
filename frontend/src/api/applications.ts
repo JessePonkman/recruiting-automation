@@ -3,6 +3,7 @@ import { request } from "./client";
 // Mirrors backend/app/models.py STAGES and APPLICATION_SOURCES (T02) and the T08 applications view.
 export const STAGES = [
   "new",
+  "needs_review",
   "scored",
   "below_threshold",
   "shortlisted",
@@ -56,6 +57,18 @@ export interface StageEvent {
   at: string;
 }
 
+export interface TriageFilter {
+  requirement: string;
+  verdict: "met" | "not_met" | "unknown";
+  evidence: string[];
+}
+
+export interface TriageResult {
+  outcome: string;
+  filters: TriageFilter[];
+  model_version: string;
+}
+
 export interface ApplicationDetail extends Application {
   scoring_error: string | null;
   score_hard: number | null;
@@ -66,6 +79,7 @@ export interface ApplicationDetail extends Application {
   passed: boolean | null;
   highlights: Highlights | null;
   stage_events: StageEvent[];
+  triage?: TriageResult | null;
 }
 
 export const getApplication = (id: number) => request<ApplicationDetail>(`/api/applications/${id}`);

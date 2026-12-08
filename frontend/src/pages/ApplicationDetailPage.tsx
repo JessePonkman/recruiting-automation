@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 import { getApplication, type ApplicationDetail } from "../api/applications";
 import { getCandidate, type Candidate } from "../api/candidates";
 import { getPosition, type Position } from "../api/positions";
-import { HighlightsSection, PassFailSection, ScoresSection, StageHistorySection } from "../applications/Sections";
+import { HighlightsSection, PassFailSection, ScoresSection, StageHistorySection, TriageSection } from "../applications/Sections";
 import { CvViewer } from "../candidates/CvViewer";
 import { STAGE_LABELS } from "../pipeline/Board";
 
@@ -43,6 +43,7 @@ export function ApplicationDetailPage() {
         <h2>CV</h2>
         <CvViewer candidateId={candidate.id} />
       </section>
+      <TriageSection triage={application.triage} />
       <PassFailSection application={application} config={position.scoring_config} />
       <ScoresSection application={application} />
       <HighlightsSection applicationId={application.id} stage={application.stage} stored={application.highlights} />

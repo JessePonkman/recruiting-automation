@@ -9,6 +9,7 @@ from test_scoring import (
     FIXTURES,
     GOOD_HIGHLIGHTS,
     GOOD_SCORES,
+    TRIAGE_PASS,
     FakeClient,
     reload,
     run,
@@ -97,39 +98,45 @@ def test_schema_rejects_counts_and_word_limit_outside_the_ticket(overrides):
 
 def test_passing_application_gets_highlights_during_scoring(migrated_engine):
     application_id, storage_ = seed(migrated_engine, scoring_config=PASSING_CONFIG)
-    client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    # TRIAGE_PASS prepended: after implementation calls = [triage, scoring, highlights].
+    client = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
 
     run(migrated_engine, application_id, storage_, client)
 
     application = reload(migrated_engine, application_id)
+    assert application.triage is not None  # RED: AttributeError
     assert application.passed is True
     assert application.stage == "scored"
     assert application.highlights == GOOD_HIGHLIGHTS
-    assert len(client.calls) == 2
+    assert len(client.calls) == 3  # triage + scoring + highlights
 
 
 def test_below_threshold_application_gets_no_highlights_and_no_llm_call(
     migrated_engine,
 ):
     application_id, storage_ = seed(migrated_engine, scoring_config=FAILING_CONFIG)
-    client = FakeClient(GOOD_SCORES)
+    # TRIAGE_PASS prepended: after implementation calls = [triage, scoring] (no highlights).
+    client = FakeClient(TRIAGE_PASS, GOOD_SCORES)
 
     run(migrated_engine, application_id, storage_, client)
 
     application = reload(migrated_engine, application_id)
+    assert application.triage is not None  # RED: AttributeError
     assert application.passed is False
     assert application.stage == "below_threshold"
     assert application.highlights is None
-    assert len(client.calls) == 1
+    assert len(client.calls) == 2  # triage + scoring (no highlights for failing)
 
 
 def test_failed_highlight_call_keeps_the_scoring_result(migrated_engine):
     application_id, storage_ = seed(migrated_engine, scoring_config=PASSING_CONFIG)
-    client = FakeClient(GOOD_SCORES, {"strengths": []}, {"strengths": []})
+    # TRIAGE_PASS prepended; then scoring; then 2 bad highlights attempts.
+    client = FakeClient(TRIAGE_PASS, GOOD_SCORES, {"strengths": []}, {"strengths": []})
 
     run(migrated_engine, application_id, storage_, client)
 
     application = reload(migrated_engine, application_id)
+    assert application.triage is not None  # RED: AttributeError
     assert application.scoring_status == "done"
     assert application.passed is True
     assert application.stage == "scored"

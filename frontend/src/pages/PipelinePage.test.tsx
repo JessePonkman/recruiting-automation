@@ -72,7 +72,8 @@ describe("pipeline board", () => {
     expect(within(column("New")).getByText("done")).toBeInTheDocument();
     expect(within(column("Below threshold")).getByText("Grace Hopper")).toBeInTheDocument();
     expect(within(column("Below threshold")).getByText("failed")).toBeInTheDocument();
-    expect(screen.getAllByRole("region")).toHaveLength(8);
+    expect(screen.getAllByRole("region")).toHaveLength(9);
+    expect(screen.getByRole("region", { name: "Needs review" })).toBeInTheDocument();
   });
 
   it("moves a card to the new column when the API accepts the move", async () => {
@@ -181,6 +182,54 @@ describe("scoring status polling", () => {
     const settled = listings;
     await act(() => vi.advanceTimersByTimeAsync(9000));
     expect(listings).toBe(settled);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 11: needs_review column and reason prompt
+// ---------------------------------------------------------------------------
+
+describe("needs_review stage", () => {
+  it("shows a 'Needs review' column and renders a needs_review application in it", async () => {
+    stubRoutes({
+      ...baseRoutes([
+        application({ id: 3, candidate_id: 1, stage: "needs_review" }),
+      ]),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    // RED failure: 'Needs review' column does not exist (needs_review not in STAGES / STAGE_LABELS).
+    const needsReviewCol = await screen.findByRole("region", { name: "Needs review" });
+    expect(within(needsReviewCol).getByText("Ada Lovelace")).toBeInTheDocument();
+  });
+
+  it("asks for a reason before moving a needs_review card to new, and sends it", async () => {
+    const moves: unknown[] = [];
+    stubRoutes({
+      ...baseRoutes([application({ id: 3, candidate_id: 1, stage: "needs_review" })]),
+      "POST /api/applications/3/stage": (call) => {
+        moves.push(call.body);
+        return { body: application({ id: 3, candidate_id: 1, stage: "new" }) };
+      },
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    // RED failure: 'Needs review' column does not exist → findByLabelText fails.
+    await userEvent.selectOptions(
+      await screen.findByLabelText("Move Ada Lovelace"),
+      "New",
+    );
+
+    // The reason form must appear (same as below_threshold).
+    const confirm = screen.getByRole("button", { name: "Confirm move" });
+    expect(confirm).toBeDisabled();
+    expect(moves).toEqual([]);
+
+    await userEvent.type(screen.getByLabelText("Reason"), "confirmed in interview");
+    await userEvent.click(confirm);
+
+    expect(moves).toEqual([{ to_stage: "new", reason: "confirmed in interview" }]);
+    expect(await within(column("New")).findByText("Ada Lovelace")).toBeInTheDocument();
   });
 });
 

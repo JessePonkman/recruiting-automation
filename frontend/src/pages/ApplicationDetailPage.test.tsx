@@ -270,6 +270,88 @@ describe("application detail, empty states", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Step 12: Triage section
+// ---------------------------------------------------------------------------
+
+const triageWithFilters = {
+  outcome: "needs_review" as const,
+  filters: [
+    {
+      requirement: "3+ años de Python",
+      verdict: "met" as const,
+      evidence: ["six years of Python experience"],
+    },
+    {
+      requirement: "Inglés avanzado",
+      verdict: "unknown" as const,
+      evidence: [],
+    },
+  ],
+  model_version: "gemini-test",
+};
+
+const triageEmpty = {
+  outcome: "passed" as const,
+  filters: [],
+  model_version: "gemini-test",
+};
+
+describe("application detail, triage section", () => {
+  it("renders a Triage section with each requirement's verdict and evidence", async () => {
+    stubRoutes(
+      routesFor({
+        ...passedDetail,
+        triage: triageWithFilters,
+      }),
+    );
+    renderAppAt("/applications/1");
+
+    // RED failure: Triage section does not exist in the UI.
+    const triageSection = await screen.findByRole("region", { name: "Triage" });
+    expect(within(triageSection).getByText("3+ años de Python")).toBeInTheDocument();
+    expect(within(triageSection).getByText("Met")).toBeInTheDocument();
+    expect(within(triageSection).getByText("six years of Python experience")).toBeInTheDocument();
+    expect(within(triageSection).getByText("Inglés avanzado")).toBeInTheDocument();
+    // "unknown" verdict label is "Can't tell" per plan step 12.
+    expect(within(triageSection).getByText("Can't tell")).toBeInTheDocument();
+  });
+
+  it("shows the overall triage outcome", async () => {
+    stubRoutes(routesFor({ ...passedDetail, triage: triageWithFilters }));
+    renderAppAt("/applications/1");
+
+    const triageSection = await screen.findByRole("region", { name: "Triage" });
+    // The outcome is surfaced (plan step 12: "plus the overall outcome").
+    expect(within(triageSection).getByText(/needs.?review/i)).toBeInTheDocument();
+  });
+
+  it("shows 'No must-haves found' when triage filters list is empty", async () => {
+    stubRoutes(routesFor({ ...passedDetail, triage: triageEmpty }));
+    renderAppAt("/applications/1");
+
+    // RED failure: Triage section does not exist.
+    const triageSection = await screen.findByRole("region", { name: "Triage" });
+    expect(
+      within(triageSection).getByText(/no must-haves found/i),
+    ).toBeInTheDocument();
+  });
+
+  it("shows 'Not triaged yet' when triage is null", async () => {
+    stubRoutes(
+      routesFor({
+        ...passedDetail,
+        triage: null,
+      }),
+    );
+    renderAppAt("/applications/1");
+
+    // RED failure: Triage section does not exist.
+    const triageSection = await screen.findByRole("region", { name: "Triage" });
+    expect(within(triageSection).getByText(/not triaged yet/i)).toBeInTheDocument();
+  });
+});
+
 describe("application detail, errors", () => {
   it("shows a load error when the application cannot be fetched", async () => {
     stubRoutes({ "GET /api/applications/9": () => ({ status: 404, body: { detail: "Application not found" } }) });
