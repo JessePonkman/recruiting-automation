@@ -276,6 +276,63 @@ article > :first-child {
   box-shadow: 0 8px 24px rgb(30 38 48 / 0.15);
 }
 
+dialog.modal {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1.25rem 1.5rem 1.5rem;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgb(30 38 48 / 0.18);
+}
+
+dialog.modal::backdrop {
+  background: rgb(30 38 48 / 0.45);
+}
+
+dialog.modal h2 {
+  margin: 0 0 1rem;
+}
+
+dialog.modal form {
+  max-width: none;
+}
+
+dialog.modal textarea {
+  min-height: 6rem;
+}
+
+dialog.modal #bg-style,
+dialog.modal #bg-notes {
+  min-height: 4.5rem;
+}
+
+dialog.modal-preview {
+  width: min(42rem, calc(100% - 2rem));
+  max-width: 42rem;
+}
+
+dialog.modal-preview img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0 auto 1rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
 .badge {
   display: inline-block;
   padding: 0.125rem 0.625rem;

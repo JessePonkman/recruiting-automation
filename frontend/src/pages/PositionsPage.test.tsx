@@ -49,4 +49,26 @@ describe("positions list", () => {
 
     expect(screen.getByRole("heading", { name: "New position" })).toBeInTheDocument();
   });
+
+  // Step 11: title links to the read-only view
+  it("each title is a link to the read-only position view", async () => {
+    stubApi(() => ({ body: positions }));
+    renderAppAt("/positions");
+
+    const row = (await screen.findByText("Backend Engineer")).closest("tr")!;
+    expect(within(row).getByRole("link", { name: "Backend Engineer" })).toHaveAttribute(
+      "href",
+      "/positions/3",
+    );
+  });
+
+  it("title link, Edit link and Pipeline link all coexist in the same row", async () => {
+    stubApi(() => ({ body: positions }));
+    renderAppAt("/positions");
+
+    const row = (await screen.findByText("Backend Engineer")).closest("tr")!;
+    expect(within(row).getByRole("link", { name: "Backend Engineer" })).toHaveAttribute("href", "/positions/3");
+    expect(within(row).getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/positions/3/edit");
+    expect(within(row).getByRole("link", { name: "Pipeline" })).toHaveAttribute("href", "/positions/3/pipeline");
+  });
 });
