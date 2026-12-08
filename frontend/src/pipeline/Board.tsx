@@ -18,10 +18,11 @@ interface Props {
   applications: Application[];
   names: Record<number, string>;
   onMove: (application: Application, to: Stage, reason?: string) => void;
+  onRemove: (application: Application) => void;
 }
 
 // One column per stage. Moving out of below_threshold asks for a reason first (HR override).
-export function Board({ applications, names, onMove }: Props) {
+export function Board({ applications, names, onMove, onRemove }: Props) {
   const [pending, setPending] = useState<{ application: Application; to: Stage } | null>(null);
 
   function choose(application: Application, to: Stage) {
@@ -55,6 +56,9 @@ export function Board({ applications, names, onMove }: Props) {
                       </option>
                     ))}
                   </select>
+                  <button type="button" onClick={() => onRemove(application)}>
+                    Remove {name}
+                  </button>
                   {pending?.application.id === application.id && (
                     <MoveReasonForm
                       onConfirm={(reason) => {
