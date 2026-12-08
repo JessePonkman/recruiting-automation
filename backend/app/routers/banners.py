@@ -64,6 +64,8 @@ def generate_banner(
     position = db.get(Position, position_id)  # type: ignore[union-attr]
     if position is None:
         raise HTTPException(status_code=404, detail="Position not found")
+    if len(references) + len(images) > 4:  # flux-2-klein accepts input_image_0..3
+        raise HTTPException(status_code=422, detail="At most 4 images")
 
     image_list: list[tuple[str, bytes, str]] = []
     for upload in references:

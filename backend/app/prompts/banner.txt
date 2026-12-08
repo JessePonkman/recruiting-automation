@@ -1,4 +1,4 @@
-Create a portrait A4 banner (210 x 297 mm, aspect ratio 2:3) for the following job posting.
+Create a portrait A4 banner (210 x 297 mm, 1232 x 1744 pixels) for the following job posting.
 
 Job description:
 {jd_text}

@@ -37,12 +37,12 @@ export function PositionViewPage() {
         <p>Hard floor: {position.scoring_config.hard_floor}</p>
         <p>Threshold: {position.scoring_config.threshold}</p>
       </section>
-      {!showBanner && (
-        <button type="button" onClick={() => setShowBanner(true)}>
-          Banner
-        </button>
+      <button type="button" onClick={() => setShowBanner(true)}>
+        Banner
+      </button>
+      {showBanner && (
+        <BannerGenerator position={position} onClose={() => setShowBanner(false)} />
       )}
-      {showBanner && <BannerGenerator position={position} />}
     </>
   );
 }

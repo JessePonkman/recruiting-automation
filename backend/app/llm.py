@@ -1,5 +1,10 @@
 import base64
+import json
+import urllib.error
+import urllib.request
+import uuid
 from io import BytesIO
+from urllib.parse import quote
 
 from langchain_anthropic import ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -78,25 +83,12 @@ def structured(
     raise LLMError(f"no valid {schema.__name__} after {ATTEMPTS} attempts")
 
 
-def _extract_image_bytes(reply) -> bytes:
-    """Extract and base64-decode the first image_url block from a reply. Raises LLMError if absent or corrupt."""
-    blocks = reply.content if isinstance(reply.content, list) else [reply.content]
-    for raw in blocks:
-        if isinstance(raw, str):
-            continue  # text-only content; LangChain mixed lists may contain bare strings
-        # LangChain returns dicts; test fakes may use SimpleNamespace — normalise to dict
-        block = raw if isinstance(raw, dict) else vars(raw)
-        if block.get("type") != "image_url":
-            continue
-        iu = block.get("image_url") or {}
-        _, sep, rest = iu.get("url", "").partition(",")
-        if not sep:
-            raise LLMError("malformed data URI in image reply")
-        try:
-            return base64.b64decode(rest)
-        except Exception as exc:
-            raise LLMError("cannot decode image bytes") from exc
-    raise LLMError("no image block in reply")
+# Portrait A4 at 150 dpi is 1240×1754. This model rounds each side to a multiple of 16,
+# so request the nearest legal size (1232×1744).
+BANNER_WIDTH = 1232
+BANNER_HEIGHT = 1744
+# flux-2-klein rejects an input image whose side is 512 or more
+_INPUT_MAX = 511
 
 
 def _ensure_png(data: bytes) -> bytes:
@@ -112,36 +104,105 @@ def _ensure_png(data: bytes) -> bytes:
         raise LLMError(f"cannot decode image: {type(exc).__name__}") from exc
 
 
+def _shrink_input(data: bytes, mime: str) -> tuple[bytes, str]:
+    """Workers AI input images must be smaller than 512px on each side."""
+    try:
+        img = Image.open(BytesIO(data))
+        img.load()
+    except Exception as exc:
+        raise LLMError(f"cannot decode image: {type(exc).__name__}") from exc
+    if max(img.size) <= _INPUT_MAX:
+        return data, mime
+    img.thumbnail((_INPUT_MAX, _INPUT_MAX))
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue(), "image/png"
+
+
+def _multipart(fields: list[tuple[str, str]], files: list[tuple[str, bytes, str]]) -> tuple[bytes, str]:
+    boundary = f"----banner{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    for name, value in fields:
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        )
+    for name, data, mime in files:
+        chunks.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{name}"; filename="{name}.img"\r\n'
+                f"Content-Type: {mime}\r\n\r\n"
+            ).encode()
+            + data
+            + b"\r\n"
+        )
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _post_workers(url: str, token: str, body: bytes, content_type: str) -> bytes:
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": content_type},
+    )
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        # status only: the provider body and HTTPError text can echo the request
+        raise LLMError(f"image generation failed: HTTP {exc.code}") from exc
+    except Exception as exc:
+        raise LLMError(f"image generation failed: {type(exc).__name__}") from exc
+
+
+def _image_from_workers(raw: bytes) -> bytes:
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return raw
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise LLMError("no image in workers AI reply") from exc
+    result = payload.get("result") if isinstance(payload, dict) else None
+    image = result.get("image") if isinstance(result, dict) else None
+    if not isinstance(image, str) or not image.strip():
+        raise LLMError("no image in workers AI reply")
+    try:
+        return base64.b64decode("".join(image.split()), validate=True)
+    except Exception as exc:
+        raise LLMError("cannot decode image bytes") from exc
+
+
 def generate_image(
     prompt: str,
     images: list,  # list of (label: str, data: bytes, mime: str)
     model: str | None = None,
-    client=None,
 ) -> bytes:
-    """Generate a banner image via a google_genai model. Returns PNG bytes."""
+    """Generate a banner PNG via Cloudflare Workers AI."""
     settings = Settings()
-    effective_model = model or settings.BANNER_MODEL
-    provider, _, name = effective_model.partition(":")
-    if provider != "google_genai":
-        raise LLMError(
-            f"generate_image requires google_genai provider, got {effective_model!r}"
-        )
-    if client is None:
-        client = _build_client(
-            provider,
-            name,
-            effective_model,
-            settings,
-            response_modalities=["IMAGE"],
-            image_config={"aspect_ratio": "2:3"},
-        )
-    content: list = [{"type": "text", "text": prompt}]
-    for label, data, mime in images:
-        b64 = base64.b64encode(data).decode()
-        content.append({"type": "text", "text": label})
-        content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
-    try:
-        reply = client.invoke([("human", content)])
-    except Exception as exc:
-        raise LLMError(f"image generation failed: {exc}") from exc
-    return _ensure_png(_extract_image_bytes(reply))
+    account = settings.CLOUDFLARE_ACCOUNT_ID
+    token = settings.CLOUDFLARE_API_TOKEN
+    if not account or not token:
+        raise LLMError("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN must be set")
+    name = model or settings.BANNER_MODEL
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{quote(account, safe='')}/ai/run/{quote(name, safe='/')}"
+    )
+    lines = [prompt]
+    files: list[tuple[str, bytes, str]] = []
+    for i, (label, data, mime) in enumerate(images):
+        lines.append(f"image {i}: {label}")
+        files.append((f"input_image_{i}", *_shrink_input(data, mime)))
+    body, content_type = _multipart(
+        [
+            ("prompt", "\n".join(lines)),
+            ("width", str(BANNER_WIDTH)),
+            ("height", str(BANNER_HEIGHT)),
+        ],
+        files,
+    )
+    return _ensure_png(_image_from_workers(_post_workers(url, token, body, content_type)))

@@ -433,6 +433,41 @@ def test_banner_zero_files_is_accepted(migrated_engine, auth):
     assert r.status_code == 200
 
 
+def test_banner_four_images_is_accepted(migrated_engine, auth):
+    c, _ = _client_and_calls(migrated_engine)
+    position = _create_position(c, auth)
+    png = _make_png()
+    files = [("references", (f"r{i}.png", png, "image/png")) for i in range(2)]
+    files += [("images", (f"m{i}.png", png, "image/png")) for i in range(2)]
+
+    r = c.post(
+        f"/api/positions/{position['id']}/banner",
+        data={"jd_text": "JD"},
+        files=files,
+        headers=auth,
+    )
+
+    assert r.status_code == 200
+
+
+def test_banner_more_than_four_images_is_422(migrated_engine, auth):
+    c, _ = _client_and_calls(migrated_engine)
+    position = _create_position(c, auth)
+    png = _make_png()
+    files = [("references", (f"r{i}.png", png, "image/png")) for i in range(3)]
+    files += [("images", (f"m{i}.png", png, "image/png")) for i in range(2)]
+
+    r = c.post(
+        f"/api/positions/{position['id']}/banner",
+        data={"jd_text": "JD"},
+        files=files,
+        headers=auth,
+    )
+
+    assert r.status_code == 422
+    assert "4" in r.json()["detail"]
+
+
 # ---------------------------------------------------------------------------
 # Mutation-killing tests (surviving mutants in _sniff_mime and _read_upload)
 # ---------------------------------------------------------------------------

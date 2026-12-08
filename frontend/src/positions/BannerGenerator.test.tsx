@@ -246,10 +246,14 @@ describe("Generate banner", () => {
     await userEvent.click(await screen.findByRole("button", { name: /banner/i }));
     await userEvent.click(screen.getByRole("button", { name: /generate/i }));
 
-    const img = await screen.findByRole("img");
+    const form = screen.getByRole("dialog", { name: /^Banner$/ });
+    expect(within(form).queryByRole("img")).not.toBeInTheDocument();
+
+    const preview = await screen.findByRole("dialog", { name: "Banner preview" });
+    const img = within(preview).getByRole("img", { name: "Banner preview" });
     expect(img).toBeInTheDocument();
 
-    const link = screen.getByRole("link", { name: /download banner/i });
+    const link = within(preview).getByRole("link", { name: /download banner/i });
     expect(link).toHaveAttribute("href", "blob:banner-preview-url");
     expect(link).toHaveAttribute("download", `banner-position-${position.id}.png`);
   });

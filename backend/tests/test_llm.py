@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -272,14 +273,17 @@ def test_first_tool_call_is_the_one_used():
 
 
 # ---------------------------------------------------------------------------
-# Step 1: Settings.BANNER_MODEL
+# Banner images: Cloudflare Workers AI
 # ---------------------------------------------------------------------------
 
+FLUX = "@cf/black-forest-labs/flux-2-klein-4b"
+TOKEN = "tok-secret"  # secret-scan: ignore
 
-def test_banner_model_default_is_gemini_image(monkeypatch):
+
+def test_banner_model_default_is_workers_ai(monkeypatch):
     monkeypatch.delenv("BANNER_MODEL", raising=False)
     settings = Settings()
-    assert settings.BANNER_MODEL == "google_genai:gemini-3.1-flash-lite-image"
+    assert settings.BANNER_MODEL == FLUX
 
 
 def test_banner_model_is_separate_from_llm_model(monkeypatch):
@@ -289,28 +293,30 @@ def test_banner_model_is_separate_from_llm_model(monkeypatch):
     assert settings.BANNER_MODEL != settings.LLM_MODEL
 
 
+def test_cloudflare_credentials_default_empty(monkeypatch):
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.CLOUDFLARE_ACCOUNT_ID == ""
+    assert settings.CLOUDFLARE_API_TOKEN == ""
+
+
 def test_banner_model_is_overridden_by_env(monkeypatch):
-    monkeypatch.setenv("BANNER_MODEL", "google_genai:other-image-model")
+    monkeypatch.setenv("BANNER_MODEL", "@cf/other/model")
     settings = Settings()
-    assert settings.BANNER_MODEL == "google_genai:other-image-model"
+    assert settings.BANNER_MODEL == "@cf/other/model"
 
 
-# ---------------------------------------------------------------------------
-# Steps 2-5: generate_image
-# (lazy imports so the existing structured() tests still run while this is unimplemented)
-# ---------------------------------------------------------------------------
-
-
-def _png_1x1() -> bytes:
+def _png(w: int = 1, h: int = 1) -> bytes:
     from PIL import Image
 
-    img = Image.new("RGB", (1, 1), (0, 0, 0))
+    img = Image.new("RGB", (w, h), (0, 0, 0))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
 
 
-def _jpeg_wh(w: int = 2, h: int = 3) -> bytes:
+def _jpeg(w: int = 2, h: int = 3) -> bytes:
     from PIL import Image
 
     img = Image.new("RGB", (w, h), (255, 128, 0))
@@ -319,246 +325,225 @@ def _jpeg_wh(w: int = 2, h: int = 3) -> bytes:
     return buf.getvalue()
 
 
-class FakeImageClient:
-    """Minimal fake for a LangChain image-capable chat model."""
+def _workers_json(data: bytes) -> bytes:
+    body = {"success": True, "result": {"image": base64.b64encode(data).decode()}}
+    return json.dumps(body).encode()
 
-    def __init__(self, reply):
-        self._reply = reply
-        self.calls = []
 
-    def invoke(self, messages):
-        self.calls.append(messages)
-        return self._reply
+def _capture(monkeypatch, raw: bytes):
+    seen = []
 
+    def urlopen(req, *args, **kwargs):
+        seen.append(req)
 
-def _img_block(mime: str, data: bytes) -> SimpleNamespace:
-    b64 = base64.b64encode(data).decode()
-    return SimpleNamespace(type="image_url", image_url={"url": f"data:{mime};base64,{b64}"})
+        class Resp:
+            def read(self):
+                return raw
 
+            def __enter__(self):
+                return self
 
-def _txt_block(text: str) -> SimpleNamespace:
-    return SimpleNamespace(type="text", text=text)
+            def __exit__(self, *exc):
+                return False
 
+        return Resp()
 
-def _image_reply(mime: str, data: bytes) -> SimpleNamespace:
-    return SimpleNamespace(content=[_img_block(mime, data)])
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", TOKEN)
+    return seen
 
 
-def _run_image(prompt, images=None, client=None, model="google_genai:image-model"):
-    from app.llm import generate_image  # fails until implemented
+def _parts(req) -> list[tuple[str, bytes]]:
+    content_type = req.get_header("Content-type")
+    boundary = content_type.split("boundary=", 1)[1].encode()
+    parts = []
+    for chunk in req.data.split(b"--" + boundary):
+        if b"\r\n\r\n" not in chunk:
+            continue
+        head, data = chunk.split(b"\r\n\r\n", 1)
+        parts.append((head.decode(), data.removesuffix(b"\r\n")))
+    return parts
 
-    return generate_image(prompt, images or [], model=model, client=client)
 
+def _field(parts, name: str) -> bytes:
+    needle = f'name="{name}"'
+    matches = [data for head, data in parts if needle in head]
+    assert matches, name
+    return matches[0]
 
-# --- Step 2: basic pass-through and message structure ---
 
-
-def test_generate_image_returns_png_bytes_unchanged():
-    png = _png_1x1()
-    client = FakeImageClient(_image_reply("image/png", png))
-
-    result = _run_image("Design a banner", client=client)
-
-    assert result == png
-
-
-def test_generate_image_sends_text_then_labeled_images_in_order():
-    png = _png_1x1()
-    jpeg = _jpeg_wh(2, 3)
-    client = FakeImageClient(_image_reply("image/png", png))
-
-    _run_image(
-        "Design a banner",
-        images=[("style ref", jpeg, "image/jpeg"), ("logo", png, "image/png")],
-        client=client,
-    )
-
-    (messages,) = client.calls
-    assert len(messages) == 1
-    role, content = messages[0]
-    assert role == "human"
-
-    # Collect type and text/url from each block (handle both dict and SimpleNamespace)
-    def btype(b):
-        return b["type"] if isinstance(b, dict) else b.type
-
-    def btext(b):
-        return b["text"] if isinstance(b, dict) else b.text
-
-    def burl(b):
-        iu = b["image_url"] if isinstance(b, dict) else b.image_url
-        return iu["url"] if isinstance(iu, dict) else iu.url
-
-    types = [btype(b) for b in content]
-    # First block must be the prompt text
-    assert btype(content[0]) == "text"
-    assert btext(content[0]) == "Design a banner"
-    # Then interleaved: text label, image_url — once per image
-    text_blocks = [(i, btext(b)) for i, b in enumerate(content) if btype(b) == "text"]
-    img_blocks = [(i, burl(b)) for i, b in enumerate(content) if btype(b) == "image_url"]
-    assert len(img_blocks) == 2
-    # "style ref" label must come before "logo" label
-    label_positions = {t: i for i, t in text_blocks}
-    assert "style ref" in label_positions
-    assert "logo" in label_positions
-    assert label_positions["style ref"] < label_positions["logo"]
-    # Each label must immediately precede an image_url block
-    for label_pos, label_text in [(label_positions["style ref"], "style ref"), (label_positions["logo"], "logo")]:
-        assert types[label_pos + 1] == "image_url"
-    # Image data URIs contain the correct base64
-    jpeg_b64 = base64.b64encode(jpeg).decode()
-    png_b64 = base64.b64encode(png).decode()
-    urls = [u for _, u in img_blocks]
-    assert any(jpeg_b64 in u for u in urls)
-    assert any(png_b64 in u for u in urls)
-
-
-def test_generate_image_discards_text_blocks_in_reply():
-    png = _png_1x1()
-    client = FakeImageClient(
-        SimpleNamespace(
-            content=[
-                _txt_block("Here is your banner!"),
-                _img_block("image/png", png),
-                _txt_block("I hope you like it."),
-            ]
-        )
-    )
-
-    result = _run_image("banner", client=client)
-
-    assert result == png
-
-
-# --- Step 3: JPEG -> PNG conversion ---
-
-
-def test_generate_image_converts_jpeg_reply_to_png():
-    jpeg = _jpeg_wh(2, 3)
-    client = FakeImageClient(_image_reply("image/jpeg", jpeg))
-
-    result = _run_image("banner", client=client)
-
-    assert result[:8] == b"\x89PNG\r\n\x1a\n", "result must start with the PNG signature"
-
-
-def test_generate_image_jpeg_conversion_preserves_dimensions():
-    from PIL import Image
-
-    jpeg = _jpeg_wh(2, 3)
-    client = FakeImageClient(_image_reply("image/jpeg", jpeg))
-
-    result = _run_image("banner", client=client)
-
-    img = Image.open(io.BytesIO(result))
-    assert img.size == (2, 3)
-
-
-# --- Step 4: LLMError cases ---
-
-
-def test_generate_image_raises_on_text_only_reply():
-    from app.llm import LLMError, generate_image
-
-    client = FakeImageClient(SimpleNamespace(content=[_txt_block("Here is your banner!")]))
-
-    with pytest.raises(LLMError):
-        generate_image("banner", [], model="google_genai:m", client=client)
-
-
-def test_generate_image_raises_on_undecoded_image_bytes():
-    from app.llm import LLMError, generate_image
-
-    # Claims to be a JPEG but the bytes after the header are corrupt
-    corrupt = b"\xff\xd8\xff\xe0" + b"\x00" * 4  # truncated, PIL can't decode
-    b64 = base64.b64encode(corrupt).decode()
-    reply = SimpleNamespace(
-        content=[SimpleNamespace(type="image_url", image_url={"url": f"data:image/jpeg;base64,{b64}"})]
-    )
-    client = FakeImageClient(reply)
-
-    with pytest.raises(LLMError):
-        generate_image("banner", [], model="google_genai:m", client=client)
-
-
-def test_generate_image_raises_on_provider_error():
-    from app.llm import LLMError, generate_image
-
-    class FailingClient:
-        def invoke(self, messages):
-            raise RuntimeError("provider 500")
-
-    with pytest.raises(LLMError):
-        generate_image("banner", [], model="google_genai:m", client=FailingClient())
-
-
-def test_generate_image_raises_for_non_google_provider():
-    from app.llm import LLMError, generate_image
-
-    with pytest.raises(LLMError, match="google_genai"):
-        generate_image("banner", [], model="anthropic:claude-x")
-
-
-def test_generate_image_construction_failure_names_error_type_not_key(monkeypatch):
-    from app.llm import LLMError, generate_image
-
-    def broken(**kwargs):
-        raise ValueError("bad key s3cr3t-value")
-
-    monkeypatch.setitem(llm.CHAT_MODELS, "google_genai", (broken, "GOOGLE_API_KEY"))
-    monkeypatch.setenv("GOOGLE_API_KEY", "s3cr3t-value")
-
-    with pytest.raises(LLMError) as err:
-        generate_image("banner", [], model="google_genai:image-model")
-
-    assert "s3cr3t-value" not in str(err.value)
-    assert "ValueError" in str(err.value)
-
-
-# --- Step 5: client built from BANNER_MODEL with image-specific params ---
-
-
-def test_generate_image_builds_google_genai_client_with_image_params(monkeypatch):
+def test_generate_image_posts_a4_multipart_to_workers(monkeypatch):
     from app.llm import generate_image
 
-    builds = []
+    png = _png()
+    jpeg = _jpeg()
+    seen = _capture(monkeypatch, _workers_json(png))
 
-    def recording_cls(**kwargs):
-        builds.append(kwargs)
-        png = _png_1x1()
-        return FakeImageClient(_image_reply("image/png", png))
+    result = generate_image(
+        "Design a banner",
+        [("style reference", jpeg, "image/jpeg"), ("must appear", png, "image/png")],
+    )
 
-    monkeypatch.setitem(llm.CHAT_MODELS, "google_genai", (recording_cls, "GOOGLE_API_KEY"))
-    monkeypatch.setenv("GOOGLE_API_KEY", "g-key")
-    monkeypatch.setenv("BANNER_MODEL", "google_genai:gemini-3.1-flash-lite-image")
-
-    generate_image("banner", [])  # model=None -> reads BANNER_MODEL
-
-    assert len(builds) == 1
-    kw = builds[0]
-    assert kw["model"] == "gemini-3.1-flash-lite-image"
-    assert kw["api_key"] == "g-key"
-    assert "IMAGE" in kw.get("response_modalities", [])
-    assert kw.get("image_config") == {"aspect_ratio": "2:3"}
-    assert "output_mime_type" not in kw
-
-
-# --- string content blocks must not crash with TypeError ---
-
-
-def test_generate_image_raises_llm_error_when_content_is_a_bare_string():
-    from app.llm import LLMError, generate_image
-
-    client = FakeImageClient(SimpleNamespace(content="just text"))
-
-    with pytest.raises(LLMError):
-        generate_image("banner", [], model="google_genai:m", client=client)
+    assert result == png
+    (req,) = seen
+    assert req.full_url == (
+        "https://api.cloudflare.com/client/v4/accounts/acct/ai/run/"
+        "%40cf/black-forest-labs/flux-2-klein-4b"
+    )
+    assert req.get_header("Authorization") == f"Bearer {TOKEN}"
+    assert req.get_method() == "POST"
+    parts = _parts(req)
+    prompt = _field(parts, "prompt").decode()
+    assert prompt.startswith("Design a banner\n")
+    assert "image 0: style reference" in prompt
+    assert prompt.index("image 0:") < prompt.index("image 1: must appear")
+    assert _field(parts, "width") == b"1232"
+    assert _field(parts, "height") == b"1744"
+    assert _field(parts, "input_image_0") == jpeg
+    assert _field(parts, "input_image_1") == png
 
 
-def test_generate_image_raises_llm_error_when_list_contains_string_parts_only():
-    from app.llm import LLMError, generate_image
+def test_generate_image_uses_banner_model_from_env(monkeypatch):
+    from app.llm import generate_image
 
-    client = FakeImageClient(SimpleNamespace(content=["just text", "more text"]))
+    seen = _capture(monkeypatch, _workers_json(_png()))
+    monkeypatch.setenv("BANNER_MODEL", "@cf/other/model")
 
-    with pytest.raises(LLMError):
-        generate_image("banner", [], model="google_genai:m", client=client)
+    generate_image("banner", [])
+
+    assert seen[0].full_url.endswith("/ai/run/%40cf/other/model")
+
+
+def test_generate_image_shrinks_input_below_512(monkeypatch):
+    from PIL import Image
+
+    from app.llm import generate_image
+
+    big = _png(600, 400)
+    seen = _capture(monkeypatch, _workers_json(_png()))
+
+    generate_image("banner", [("style reference", big, "image/png")])
+
+    fitted = Image.open(io.BytesIO(_field(_parts(seen[0]), "input_image_0")))
+    assert max(fitted.size) <= 511
+    assert fitted.size[0] > fitted.size[1]
+
+
+def test_generate_image_returns_raw_png_body(monkeypatch):
+    from app.llm import generate_image
+
+    png = _png(4, 6)
+    _capture(monkeypatch, png)
+
+    assert generate_image("banner", []) == png
+
+
+def test_generate_image_converts_jpeg_reply_to_png(monkeypatch):
+    from PIL import Image
+
+    from app.llm import generate_image
+
+    jpeg = _jpeg(2, 3)
+    _capture(monkeypatch, _workers_json(jpeg))
+
+    result = generate_image("banner", [])
+
+    assert result[:8] == b"\x89PNG\r\n\x1a\n"
+    assert Image.open(io.BytesIO(result)).size == (2, 3)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"not-json",
+        json.dumps({"success": False, "errors": [{"message": TOKEN}]}).encode(),
+        json.dumps({"success": True, "result": {}}).encode(),
+        json.dumps({"result": {"image": "!!!!"}}).encode(),
+    ],
+)
+def test_generate_image_rejects_bad_reply(monkeypatch, raw):
+    from app.llm import generate_image
+
+    _capture(monkeypatch, raw)
+
+    with pytest.raises(LLMError) as err:
+        generate_image("banner", [])
+
+    assert TOKEN not in str(err.value)
+
+
+def test_generate_image_network_error_names_type_not_token(monkeypatch):
+    import urllib.error
+
+    from app.llm import generate_image
+
+    def urlopen(req, *args, **kwargs):
+        raise urllib.error.URLError(TOKEN)
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", TOKEN)
+
+    with pytest.raises(LLMError, match="URLError") as err:
+        generate_image("banner", [])
+
+    assert TOKEN not in str(err.value)
+
+
+def test_generate_image_shrinks_palette_input(monkeypatch):
+    from PIL import Image
+
+    from app.llm import generate_image
+
+    img = Image.new("P", (600, 20))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    seen = _capture(monkeypatch, _workers_json(_png()))
+
+    generate_image("banner", [("style reference", buf.getvalue(), "image/png")])
+
+    fitted = Image.open(io.BytesIO(_field(_parts(seen[0]), "input_image_0")))
+    assert max(fitted.size) <= 511
+    assert fitted.mode == "RGBA"
+
+
+def test_generate_image_http_error_names_status_not_token(monkeypatch):
+    import urllib.error
+
+    from app.llm import generate_image
+
+    def urlopen(req, *args, **kwargs):
+        raise urllib.error.HTTPError(req.full_url, 401, TOKEN, None, None)
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", TOKEN)
+
+    with pytest.raises(LLMError, match="HTTP 401") as err:
+        generate_image("banner", [])
+
+    assert TOKEN not in str(err.value)
+
+
+def test_generate_image_missing_credentials_names_settings_not_token(monkeypatch):
+    from app.llm import generate_image
+
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", TOKEN)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "")
+
+    with pytest.raises(LLMError, match="CLOUDFLARE_ACCOUNT_ID") as err:
+        generate_image("banner", [])
+
+    assert TOKEN not in str(err.value)
+
+
+def test_generate_image_rejects_undecodable_input(monkeypatch):
+    from app.llm import generate_image
+
+    _capture(monkeypatch, _workers_json(_png()))
+    # PNG magic so a caller might accept it, but Pillow cannot decode it
+    broken = b"\x89PNG\r\n\x1a\n" + b"nope"
+
+    with pytest.raises(LLMError, match="decode"):
+        generate_image("banner", [("style reference", broken, "image/png")])
