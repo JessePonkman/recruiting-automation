@@ -3,13 +3,19 @@ import threading
 import time
 import uuid
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
-from test_scoring import FIXTURES, GOOD_HIGHLIGHTS, GOOD_SCORES, FakeClient, FakeStorage
+from test_scoring import (
+    FIXTURES,
+    GOOD_HIGHLIGHTS,
+    GOOD_SCORES,
+    FakeClient,
+    FakeStorage,
+    text_only,
+)
 from test_scoring import reload as _reload_app
 
 from app.auth import create_access_token
@@ -553,13 +559,6 @@ def test_stage_move_blocked_behind_a_row_lock_rechecks_the_committed_stage(
 # Score-on-apply helpers (Steps 3–5)
 # ---------------------------------------------------------------------------
 
-# A scripted LLM response with no tool_use block → score_application raises LLMError.
-_NO_TOOL_RESPONSE = SimpleNamespace(
-    model="claude-test-model",
-    content=[SimpleNamespace(type="text", text="I cannot score this.")],
-)
-
-
 def _seed_candidate_with_cv(engine):
     """Create a Candidate whose CV bytes are in FakeStorage; return (candidate_id, storage)."""
     digest = uuid.uuid4().hex + uuid.uuid4().hex
@@ -700,9 +699,9 @@ def test_scoring_llm_error_still_returns_201_and_marks_failed(migrated_engine, h
     """LLM failure must not block the 201; GET should show scoring_status failed."""
     candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
     position_id = _position_db(migrated_engine)
-    # No tool_use block in response → score_application raises LLMError
+    # No tool call in either attempt → score_application raises LLMError
     fake_client = FakeClient()
-    fake_client.messages.responses = [_NO_TOOL_RESPONSE]
+    fake_client.responses = [text_only(), text_only()]
     tc = _scoring_tc(migrated_engine, fake_client, storage)
 
     r = tc.post(

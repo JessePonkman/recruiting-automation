@@ -1,8 +1,6 @@
 import secrets
 import uuid
 
-import anthropic
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -176,7 +174,9 @@ def fake_cv(monkeypatch):
 
     monkeypatch.setattr(storage.BlobStorage, "__init__", fake_init)
     monkeypatch.setattr(storage.BlobStorage, "get", fake_get)
-    monkeypatch.setattr(llm.anthropic, "Anthropic", lambda **_: state["client"])
+    monkeypatch.setitem(
+        llm.CHAT_MODELS, "google_genai", (lambda **_: state["client"], "GOOGLE_API_KEY")
+    )
     return state
 
 
@@ -248,18 +248,16 @@ def test_on_demand_invalid_model_output_returns_502(
 
 def test_on_demand_sdk_rate_limit_returns_502(client, hr, fake_cv, migrated_engine):
     application_id = _below_threshold_application(migrated_engine)
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+
+    class RateLimitError(Exception):
+        """Stands in for a provider 429 raised after the client's own retries."""
 
     class RateLimited:
-        def __init__(self):
-            self.messages = self
+        def bind_tools(self, tools, tool_choice=None):
+            return self
 
-        def create(self, **kwargs):
-            raise anthropic.RateLimitError(
-                "rate limited",
-                response=httpx.Response(429, request=request),
-                body=None,
-            )
+        def invoke(self, messages):
+            raise RateLimitError("429 rate limited")
 
     fake_cv["client"] = RateLimited()
 
