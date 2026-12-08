@@ -3,7 +3,14 @@ import time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
-from test_scoring import GOOD_SCORES, FakeClient, reload, seed
+from test_scoring import (
+    GOOD_HIGHLIGHTS,
+    GOOD_SCORES,
+    FakeClient,
+    FakeStorage,
+    reload,
+    seed,
+)
 
 from app.models import Application, StageEvent
 from app.worker import main
@@ -135,3 +142,32 @@ def test_unexpected_error_marks_the_application_failed_and_keeps_its_stage(
     assert application.scoring_status == "failed"
     assert "unsupported CV format" in application.scoring_error
     assert application.stage == "new"
+
+
+# Step 1: drain() public API
+
+
+def test_drain_scores_all_pending_new_applications(migrated_engine):
+    """drain() must process every pending-new row; a second call must make no LLM calls."""
+    from app.worker import (
+        drain,  # ImportError is the expected RED failure for this step
+    )
+
+    seeded = [seed(migrated_engine) for _ in range(2)]
+    merged_storage = FakeStorage({})
+    for _, s in seeded:
+        merged_storage.blobs.update(s.blobs)
+    # 2 applications × (scoring call + highlights call) = 4 scripted responses
+    client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS, GOOD_SCORES, GOOD_HIGHLIGHTS)
+
+    drain(sessionmaker(migrated_engine), client=client, storage=merged_storage)
+
+    for application_id, _ in seeded:
+        row = reload(migrated_engine, application_id)
+        assert row.scoring_status == "done"
+        assert row.stage in ("scored", "below_threshold")
+
+    # Second drain: queue is empty; no further LLM calls
+    calls_after_first = len(client.calls)
+    drain(sessionmaker(migrated_engine), client=client, storage=merged_storage)
+    assert len(client.calls) == calls_after_first, "second drain must make no LLM calls"

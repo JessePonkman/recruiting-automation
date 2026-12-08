@@ -1,6 +1,7 @@
+from collections.abc import Callable
 from typing import Annotated, Literal
 
-from fastapi import Depends, HTTPException
+from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, protected
 from app.cv_text import NoTextError
-from app.db import get_db
+from app.db import get_db, session_maker
 from app.highlights import generate_highlights
 from app.llm import LLMError
 from app.models import (
@@ -22,6 +23,17 @@ from app.models import (
 )
 
 router = protected
+
+
+def get_scoring_job() -> Callable[[], None]:
+    """FastAPI dependency: returns a zero-arg callable that drains pending applications."""
+    from app.worker import drain  # local import avoids any startup-time circular issue
+
+    def _run() -> None:
+        drain(session_maker())
+
+    return _run
+
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True)]
 # Forward moves along the pipeline. new -> scored and below_threshold are made by the scoring worker, not here.
@@ -88,8 +100,10 @@ def _view(application: Application) -> dict:
 @router.post("/applications", status_code=201)
 def create_application(
     body: ApplicationIn,
+    background_tasks: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
+    job: Annotated[Callable[[], None], Depends(get_scoring_job)],
 ):
     candidate = db.get(Candidate, body.candidate_id)
     position = db.get(Position, body.position_id)
@@ -121,6 +135,7 @@ def create_application(
             status_code=409,
             detail="Application already exists for this candidate and position",
         ) from None
+    background_tasks.add_task(job)
     return _view(application)
 
 

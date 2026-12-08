@@ -46,6 +46,12 @@ def process_one(session_factory: sessionmaker, *, client=None, storage=None) -> 
     return True
 
 
+def drain(session_factory: sessionmaker, *, client=None, storage=None) -> None:
+    """Calls process_one until the queue is empty."""
+    while process_one(session_factory, client=client, storage=storage):
+        pass
+
+
 def main(
     argv: list[str] | None = None, *, session_factory=None, client=None, storage=None
 ) -> int:
@@ -59,8 +65,7 @@ def main(
     args = parser.parse_args(argv)
     factory = session_factory or session_maker()
     while True:
-        while process_one(factory, client=client, storage=storage):
-            pass
+        drain(factory, client=client, storage=storage)
         if args.once:
             return 0
         time.sleep(args.every)
