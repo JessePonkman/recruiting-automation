@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet } from "react-router";
 import { useAuth } from "../auth/AuthProvider";
 
 export function Layout() {
@@ -6,6 +6,9 @@ export function Layout() {
   return (
     <>
       <header>
+        <Link to="/positions" className="brand">
+          Recruiting
+        </Link>
         <nav aria-label="Main">
           <NavLink to="/positions">Positions</NavLink> <NavLink to="/candidates">Candidates</NavLink>
         </nav>

@@ -41,6 +41,19 @@ describe("layout and navigation", () => {
     expect(screen.getByRole("heading", { name: "Positions" })).toBeInTheDocument();
   });
 
+  it("shows a Recruiting home link outside the main nav that goes to Positions", async () => {
+    setToken("tok-1");
+    renderAt("/candidates");
+    expect(screen.getByRole("heading", { name: "Candidates" })).toBeInTheDocument();
+
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getAllByRole("link")).toHaveLength(2);
+    expect(within(nav).queryByRole("link", { name: "Recruiting" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Recruiting" }));
+    expect(screen.getByRole("heading", { name: "Positions" })).toBeInTheDocument();
+  });
+
   it("Log out clears the session and returns to the login page", async () => {
     setToken("tok-1");
     renderAt("/positions");

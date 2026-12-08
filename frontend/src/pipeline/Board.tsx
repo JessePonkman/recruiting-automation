@@ -30,7 +30,7 @@ export function Board({ applications, names, onMove }: Props) {
   }
 
   return (
-    <div>
+    <div className="board">
       {STAGES.map((stage) => (
         <section key={stage} aria-label={STAGE_LABELS[stage]}>
           <h2>{STAGE_LABELS[stage]}</h2>
@@ -39,7 +39,7 @@ export function Board({ applications, names, onMove }: Props) {
             .map((application) => {
               const name = names[application.candidate_id] ?? "Loading...";
               return (
-                <article key={application.id}>
+                <article key={application.id} className="board-card">
                   <strong>
                     <Link to={`/applications/${application.id}`}>{name}</Link>
                   </strong><span>{application.source}</span> <span>{application.scoring_status}</span>
