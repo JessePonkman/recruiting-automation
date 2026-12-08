@@ -13,7 +13,8 @@ class Settings(BaseSettings):
     # dev only: create S3_BUCKET if missing (BlobStorage.ensure_bucket)
     S3_CREATE_BUCKET: bool = False
     ANTHROPIC_API_KEY: str = ""
-    LLM_MODEL: str = "claude-sonnet-5-5"
+    GOOGLE_API_KEY: str = ""
+    LLM_MODEL: str = "google_genai:gemini-3.8-flash"
     JWT_SECRET: str = ""
     JWT_EXPIRE_MINUTES: int = 60
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]

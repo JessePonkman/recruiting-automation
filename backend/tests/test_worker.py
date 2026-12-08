@@ -1,21 +1,20 @@
 import threading
 import time
-from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
-from test_scoring import GOOD_SCORES, FakeClient, FakeMessages, reload, seed, tool_use
+from test_scoring import GOOD_SCORES, FakeClient, reload, seed
 
 from app.models import Application, StageEvent
 from app.worker import main
 
 
-class SlowMessages(FakeMessages):
+class SlowClient(FakeClient):
     """Adds latency to each call so concurrent workers overlap in time."""
 
-    def create(self, **kwargs):
+    def invoke(self, messages):
         time.sleep(0.02)
-        return super().create(**kwargs)
+        return super().invoke(messages)
 
 
 # Fails the threshold, so scoring makes exactly one LLM call (no highlights call).
@@ -76,9 +75,7 @@ def test_concurrent_workers_score_each_application_exactly_once(migrated_engine)
     storage = seeded[0][1]
     for _, other_storage in seeded:
         storage.blobs.update(other_storage.blobs)
-    client = SimpleNamespace(
-        messages=SlowMessages([tool_use(GOOD_SCORES) for _ in range(count)])
-    )
+    client = SlowClient(*[GOOD_SCORES] * count)
     factory = sessionmaker(migrated_engine)
     workers = [
         threading.Thread(
@@ -94,7 +91,7 @@ def test_concurrent_workers_score_each_application_exactly_once(migrated_engine)
     for worker in workers:
         worker.join()
 
-    assert len(client.messages.calls) == count
+    assert len(client.calls) == count
     for application_id, _ in seeded:
         assert reload(migrated_engine, application_id).scoring_status == "done"
         assert len(_scored_events(migrated_engine, application_id)) == 1
