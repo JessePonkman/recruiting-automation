@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, StringConstraints, model_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -178,6 +178,24 @@ def get_application(application_id: int, db: Annotated[Session, Depends(get_db)]
         for ev, user in rows
     ]
     return result
+
+
+@router.delete("/applications/{application_id}")
+def delete_application(
+    application_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _user: Annotated[User, Depends(get_current_user)],
+):
+    application = db.get(Application, application_id, with_for_update=True)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    if application.scoring_status == "running":
+        raise HTTPException(status_code=409, detail="Cannot remove while scoring is running")
+    view = _view(application)
+    db.execute(delete(StageEvent).where(StageEvent.application_id == application_id))
+    db.delete(application)
+    db.commit()
+    return view
 
 
 @router.post("/applications/{application_id}/rescore")

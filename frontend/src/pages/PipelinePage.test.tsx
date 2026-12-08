@@ -232,3 +232,111 @@ describe("add candidate dialog", () => {
     expect(screen.getByRole("dialog", { name: "Add candidate" })).toBeInTheDocument();
   });
 });
+
+describe("remove candidate", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows a 'Remove {name}' button on each board card", async () => {
+    stubRoutes({
+      ...baseRoutes([
+        application({ id: 1, stage: "new" }),
+        application({ id: 2, candidate_id: 2, stage: "scored" }),
+      ]),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    // Both cards expose a remove button labelled with the candidate's name
+    expect(await screen.findByRole("button", { name: "Remove Ada Lovelace" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove Grace Hopper" })).toBeInTheDocument();
+  });
+
+  it("clicking Remove and confirming removes the card from the board", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubRoutes({
+      ...baseRoutes([application({ id: 1, stage: "new" })]),
+      "DELETE /api/applications/1": () => ({
+        body: application({ id: 1, candidate_id: 1, position_id: 3, source: "linkedin", referrer: null, stage: "new", scoring_status: "done" }),
+      }),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Ada Lovelace" }));
+
+    // Card is gone from the board
+    expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
+  });
+
+  it("cancelling the confirm dialog does not call DELETE and leaves the card on the board", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const deleted: string[] = [];
+    stubRoutes({
+      ...baseRoutes([application({ id: 1, stage: "new" })]),
+      "DELETE /api/applications/1": () => {
+        deleted.push("1");
+        return { body: application({ id: 1 }) };
+      },
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Ada Lovelace" }));
+
+    // DELETE was never called
+    expect(deleted).toEqual([]);
+    // Card still on the board
+    expect(within(column("New")).getByText("Ada Lovelace")).toBeInTheDocument();
+  });
+
+  it("when the API returns 409 the card stays and the error detail is shown in a page alert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubRoutes({
+      ...baseRoutes([application({ id: 1, stage: "new" })]),
+      "DELETE /api/applications/1": () => ({
+        status: 409,
+        body: { detail: "Cannot remove while scoring is running" },
+      }),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Ada Lovelace" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot remove while scoring is running");
+    // Card still present
+    expect(within(column("New")).getByText("Ada Lovelace")).toBeInTheDocument();
+  });
+
+  it("after removing a card, adding the same candidate creates a new pending card in the New column", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubRoutes({
+      ...baseRoutes([application({ id: 1, stage: "new" })]),
+      "DELETE /api/applications/1": () => ({
+        body: application({ id: 1, candidate_id: 1, position_id: 3, source: "linkedin", referrer: null, stage: "new", scoring_status: "done" }),
+      }),
+      "GET /api/candidates": () => ({
+        body: { items: [people[1]], total: 1, limit: 100, offset: 0 },
+      }),
+      "POST /api/applications": () => ({
+        status: 201,
+        body: application({ id: 99, candidate_id: 1, stage: "new", scoring_status: "pending" }),
+      }),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    // Remove the existing card
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Ada Lovelace" }));
+    expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
+
+    // Re-add via Add candidate dialog
+    await userEvent.click(screen.getByRole("button", { name: "Add candidate" }));
+    const dialog = screen.getByRole("dialog", { name: "Add candidate" });
+    await userEvent.selectOptions(await within(dialog).findByLabelText("Candidate"), "Ada Lovelace");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+
+    // New card appears in New column as pending
+    expect(await within(column("New")).findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(within(column("New")).getByText("pending")).toBeInTheDocument();
+    // Dialog closed
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
