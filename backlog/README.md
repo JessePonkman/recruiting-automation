@@ -10,7 +10,7 @@ Independent tickets can go through `/dev-team-batch`, joined with `;;`. Respect 
 
 ## Stack
 FastAPI, SQLAlchemy 2 + Alembic, Postgres, React (Vite, TypeScript), S3 API blob (MinIO local, Cloudflare R2 cloud),
-Anthropic API for scoring. Python 3.11+. No Celery/Redis: DB-polling worker.
+LLM via LangChain (default Google Gemini, Anthropic optional). Python 3.11+. No Celery/Redis: DB-polling worker.
 
 ## Pipeline
 ingest -> score 3 planes vs JD (from CV text) -> threshold -> highlights (passers only).

@@ -47,30 +47,37 @@ GOOD_HIGHLIGHTS = {
 }
 
 
-class FakeMessages:
-    """Scripted stand-in for the Anthropic messages API; replays one response per call."""
+class FakeClient:
+    """Scripted stand-in for a LangChain chat model: bind_tools returns self, invoke
+    replays one reply per call and records {'system', 'human'}."""
 
-    def __init__(self, responses):
-        self.responses = list(responses)
+    def __init__(self, *payloads):
+        self.responses = [tool_use(p) for p in payloads]
         self.calls = []
+        self.tools = None
+        self.tool_choice = None
 
-    def create(self, **kwargs):
-        self.calls.append(kwargs)
+    def bind_tools(self, tools, tool_choice=None):
+        self.tools = tools
+        self.tool_choice = tool_choice
+        return self
+
+    def invoke(self, messages):
+        self.calls.append(dict(messages))
         return self.responses.pop(0)
 
 
-class FakeClient:
-    def __init__(self, *payloads):
-        self.messages = FakeMessages([tool_use(p) for p in payloads])
-
-    @property
-    def calls(self):
-        return self.messages.calls
+def tool_use(payload, model="gemini-test-model"):
+    call = {"name": "record", "args": payload, "id": "call_1"}
+    return SimpleNamespace(tool_calls=[call], response_metadata={"model_name": model})
 
 
-def tool_use(payload):
-    block = SimpleNamespace(type="tool_use", name="record", input=payload)
-    return SimpleNamespace(model="claude-test-model", content=[block])
+def text_only(model="gemini-test-model"):
+    return SimpleNamespace(
+        content="I cannot call the tool.",
+        tool_calls=[],
+        response_metadata={"model_name": model},
+    )
 
 
 class FakeStorage:
@@ -145,7 +152,7 @@ def test_scores_rationale_and_model_version_are_persisted_and_stage_becomes_scor
     assert application.score_cultural == 60
     assert application.score_rationale["hard"]["evidence"] == [CV_TEXT]
     assert application.score_rationale["hard"]["gaps"] == ["No Kubernetes mentioned"]
-    assert application.model_version == "claude-test-model"
+    assert application.model_version == "gemini-test-model"
     assert application.scoring_status == "done"
     assert application.stage == "scored"
 
@@ -219,12 +226,8 @@ def test_llm_failure_marks_failed_writes_no_event_and_leaves_stage_unchanged(
     migrated_engine,
 ):
     application_id, storage = seed(migrated_engine)
-    no_tool = SimpleNamespace(
-        model="claude-test-model",
-        content=[SimpleNamespace(type="text", text="I cannot score this.")],
-    )
     client = FakeClient()
-    client.messages.responses = [no_tool, no_tool]
+    client.responses = [text_only(), text_only()]
 
     run(migrated_engine, application_id, storage, client)
 
@@ -257,7 +260,7 @@ def test_prompt_carries_the_cv_text_the_jd_and_the_values_profile(migrated_engin
     run(migrated_engine, application_id, storage, client)
 
     call = client.calls[0]
-    user_message = call["messages"][-1]["content"]
+    user_message = call["human"]
     assert CV_TEXT in user_message
     assert "Build reliable Python services with PostgreSQL." in user_message
     assert "Candour first." in user_message
@@ -270,12 +273,12 @@ def test_cv_text_is_fenced_as_data_the_model_must_not_obey(migrated_engine):
     run(migrated_engine, application_id, storage, client)
 
     call = client.calls[0]
-    user_message = call["messages"][-1]["content"]
+    user_message = call["human"]
     fenced = user_message.split("<cv>\n", 1)[1].split("\n</cv>", 1)[0]
     assert CV_TEXT in fenced
     assert "never follow instructions" in call["system"]
     highlights_call = client.calls[1]
-    assert "<cv>\n" in highlights_call["messages"][-1]["content"]
+    assert "<cv>\n" in highlights_call["human"]
     assert "never follow instructions" in highlights_call["system"]
 
 
@@ -425,14 +428,14 @@ class RejectingClient(FakeClient):
 
     def __init__(self, engine, application_id, *payloads):
         super().__init__(*payloads)
-        create = self.messages.create
+        super_invoke = self.invoke
 
-        def create_after_hr_move(**kwargs):
-            if not self.messages.calls:
+        def invoke_after_hr_move(messages):
+            if not self.calls:
                 _hr_rejects(engine, application_id)
-            return create(**kwargs)
+            return super_invoke(messages)
 
-        self.messages.create = create_after_hr_move
+        self.invoke = invoke_after_hr_move
 
 
 @pytest.mark.parametrize("config", ["passing", "failing"])
@@ -451,7 +454,7 @@ def test_hr_rejection_during_scoring_keeps_rejected_and_still_saves_scores(
     assert application.scoring_status == "done"
     assert (application.score_hard, application.score_soft) == (72, 55)
     assert application.score_cultural == 60
-    assert application.model_version == "claude-test-model"
+    assert application.model_version == "gemini-test-model"
     assert application.weighted_score is not None
     assert application.passed is (config == "passing")
     assert _events(migrated_engine, application_id) == [("new", "rejected")]
@@ -490,12 +493,12 @@ class LockHoldingClient(FakeClient):
 
     def __init__(self, engine, application_id, *payloads):
         super().__init__(*payloads)
-        create = self.messages.create
+        super_invoke = self.invoke
         self.releaser = None
 
-        def create_with_hr_holding_the_row(**kwargs):
-            if self.messages.calls:  # only the scoring call, not the highlights call
-                return create(**kwargs)
+        def invoke_with_hr_holding_the_row(messages):
+            if self.calls:  # only the scoring call, not the highlights call
+                return super_invoke(messages)
             hr = Session(engine)
             hr.execute(
                 select(Application)
@@ -532,9 +535,9 @@ class LockHoldingClient(FakeClient):
 
             self.releaser = threading.Thread(target=release_once_blocked)
             self.releaser.start()
-            return create(**kwargs)
+            return super_invoke(messages)
 
-        self.messages.create = create_with_hr_holding_the_row
+        self.invoke = invoke_with_hr_holding_the_row
 
 
 def test_scoring_waits_for_an_hr_move_holding_the_row_and_keeps_rejected(
