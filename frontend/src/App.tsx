@@ -9,6 +9,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { PositionFormPage } from "./pages/PositionFormPage";
 import { PipelinePage } from "./pages/PipelinePage";
 import { PositionsPage } from "./pages/PositionsPage";
+import { PositionViewPage } from "./pages/PositionViewPage";
 
 export function App() {
   return (
@@ -21,6 +22,7 @@ export function App() {
             <Route path="/positions/new" element={<PositionFormPage />} />
             <Route path="/positions/:id/edit" element={<PositionFormPage />} />
             <Route path="/positions/:id/pipeline" element={<PipelinePage />} />
+            <Route path="/positions/:id" element={<PositionViewPage />} />
             <Route path="/candidates" element={<CandidatesPage />} />
             <Route path="/candidates/:id" element={<CandidateDetailPage />} />
             <Route path="/applications/:id" element={<ApplicationDetailPage />} />

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, request, setUnauthorizedHandler } from "./client";
+import { ApiError, request, requestBlob, setUnauthorizedHandler } from "./client";
+import { generateBanner } from "./positions";
 import { getToken, setToken } from "../auth/session";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -103,5 +104,95 @@ describe("request", () => {
     ).rejects.toMatchObject({ status: 401 });
 
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 9: requestBlob with options + generateBanner
+// ---------------------------------------------------------------------------
+
+describe("requestBlob with options", () => {
+  it("POSTs a FormData body and returns the response as a Blob", async () => {
+    setToken("tok-1");
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob([pngBytes], { type: "image/png" }), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const form = new FormData();
+    form.append("jd_text", "hello");
+
+    const result = await requestBlob("/api/positions/3/banner", { method: "POST", body: form });
+
+    expect(result).toBeInstanceOf(Blob);
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe(form);
+  });
+
+  it("rejects with ApiError on a non-2xx response", async () => {
+    setToken("tok-1");
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ detail: "Bad request" }, 422),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const form = new FormData();
+    form.append("jd_text", "   ");
+
+    await expect(
+      requestBlob("/api/positions/3/banner", { method: "POST", body: form }),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("generateBanner", () => {
+  it("POSTs FormData to the banner endpoint with references and images fields", async () => {
+    setToken("tok-1");
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob([pngBytes], { type: "image/png" }), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ref = new File([new Uint8Array([0xff, 0xd8, 0xff])], "ref.jpg", { type: "image/jpeg" });
+    const img = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "logo.png", { type: "image/png" });
+
+    const blob = await generateBanner(3, {
+      jdText: "Edited JD",
+      style: "navy and white",
+      notes: "say: we are hiring",
+      references: [ref],
+      images: [img],
+    });
+
+    expect(blob).toBeInstanceOf(Blob);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/positions/3/banner");
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers as HeadersInit).get("Authorization")).toBe("Bearer tok-1");
+
+    const form = init.body as FormData;
+    expect(form.get("jd_text")).toBe("Edited JD");
+    expect(form.get("style")).toBe("navy and white");
+    expect(form.get("notes")).toBe("say: we are hiring");
+    expect(form.getAll("references")).toHaveLength(1);
+    expect(form.getAll("images")).toHaveLength(1);
+  });
+
+  it("rejects with ApiError when the endpoint returns non-2xx", async () => {
+    setToken("tok-1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Not found" }, 404)));
+
+    await expect(
+      generateBanner(9999, { jdText: "JD", style: "", notes: "", references: [], images: [] }),
+    ).rejects.toBeInstanceOf(ApiError);
   });
 });

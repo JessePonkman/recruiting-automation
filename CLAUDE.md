@@ -36,3 +36,5 @@ Rules learned from past reviews. Appended by `/dev-team` with the owner's approv
 - To wait for a lock in a Postgres test, poll `pg_stat_activity` from an AUTOCOMMIT connection: inside one transaction it returns a cached snapshot, so the wait is never seen.
 - A test for a row lock must have a competing transaction actually holding the lock at that moment; if the competitor commits first, the lock is never exercised (mutation testing will show `with_for_update` surviving).
 - In frontend tests, stub every request a page makes (e.g. the CV fetch on `CandidateDetailPage`), not only the one under test: an unstubbed call can render its own `role="alert"` (CvViewer's 404) and make `getByRole('alert')` ambiguous.
+- A FastAPI endpoint that calls a blocking provider or network client must be a plain `def` (or use `run_in_threadpool`), never an `async def` calling it directly.
+- Test fakes for LangChain replies must include plain-string content (a str, and str parts in lists), not only object or dict blocks, or parsing bugs on real replies go unseen.

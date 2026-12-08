@@ -30,7 +30,7 @@ export function PositionsPage() {
           <tbody>
             {positions.map((p) => (
               <tr key={p.id}>
-                <td>{p.title}</td>
+                <td><Link to={`/positions/${p.id}`}>{p.title}</Link></td>
                 <td>
                   <span className={`badge badge-${p.status}`}>{p.status}</span>
                 </td>
