@@ -1,4 +1,5 @@
 ---
+name: dev-team
 description: Run the full dev pipeline (plan → red tests → implement → review → green tests → PR → deploy) for a task
 argument-hint: <task or ticket description>
 ---
