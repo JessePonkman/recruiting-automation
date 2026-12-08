@@ -16,7 +16,7 @@ includes them automatically (a module without `router` makes startup fail).
 
 ## LLM provider
 
-`LLM_MODEL` is `provider:model`; the default is `google_genai:gemini-3.8-flash` (Gemini free tier). A bare id such as `gemini-3.8-flash` is rejected.
+`LLM_MODEL` is `provider:model`; the default is `google_genai:gemini-flash-lite-latest` (Gemini free tier). A bare id such as `gemini-flash-lite-latest` is rejected.
 
 - Gemini: create a Developer API key in Google AI Studio and set `GOOGLE_API_KEY` in the environment only, never in code. Once the key exists, `google_genai:gemini-4-hydrogen` is a candidate to try (free, but function-calling support is unconfirmed).
 - Claude: `LLM_MODEL=anthropic:claude-sonnet-5-5` plus `ANTHROPIC_API_KEY`.

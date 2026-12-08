@@ -127,10 +127,10 @@ def test_default_llm_model_is_gemini(monkeypatch):
 
     _, model_version = structured("Extract.", "System.", Candidate, client=client)
 
-    assert model_version == "gemini-3.8-flash"
+    assert model_version == "gemini-flash-lite-latest"
 
 
-@pytest.mark.parametrize("value", ["", "gemini-3.8-flash", "google_genai:", "nope:x"])
+@pytest.mark.parametrize("value", ["", "gemini-flash-lite-latest", "google_genai:", "nope:x"])
 def test_malformed_or_unknown_env_model_raises_llm_error_before_any_call(
     monkeypatch, value
 ):
@@ -143,7 +143,7 @@ def test_malformed_or_unknown_env_model_raises_llm_error_before_any_call(
     assert client.calls == []
 
 
-@pytest.mark.parametrize("value", ["gemini-3.8-flash", "nope:x"])
+@pytest.mark.parametrize("value", ["gemini-flash-lite-latest", "nope:x"])
 def test_explicit_malformed_model_argument_is_rejected_too(value):
     client = FakeClient(tool_use({"name": "Jane", "years": 6}))
 
@@ -201,7 +201,7 @@ def test_default_model_builds_the_google_class_with_its_key(monkeypatch, built):
     assert built == [
         (
             "google",
-            {"model": "gemini-3.8-flash", "api_key": "g-key", "max_tokens": 4096},
+            {"model": "gemini-flash-lite-latest", "api_key": "g-key", "max_tokens": 4096},
         )
     ]
 
@@ -241,7 +241,7 @@ def test_construction_failure_does_not_leak_the_secret_and_names_the_model(monke
         structured("Extract.", "System.", Candidate)
 
     assert "s3cr3t-key-value" not in str(err.value)
-    assert "gemini-3.8-flash" in str(err.value)
+    assert "gemini-flash-lite-latest" in str(err.value)
     assert err.value.__cause__ is original
 
 
