@@ -41,6 +41,11 @@ describe("CV upload", () => {
       "href",
       "/candidates/7",
     );
+    const createdRow = screen.getByText("ana.pdf").closest("li")!;
+    expect(within(createdRow).getByRole("link", { name: "View candidate" })).toHaveAttribute(
+      "href",
+      "/candidates/11",
+    );
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/candidates/bulk"))).toBe(true);
   });
 

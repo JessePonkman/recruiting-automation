@@ -4,7 +4,13 @@ import { uploadCvs, type UploadResult } from "../api/candidates";
 import { ApiError } from "../api/client";
 
 function Result({ result }: { result: UploadResult }) {
-  if (result.status === "created") return <span>Created</span>;
+  if (result.status === "created") {
+    return (
+      <span>
+        Created. <Link to={`/candidates/${result.candidate_id}`}>View candidate</Link>
+      </span>
+    );
+  }
   if (result.status === "duplicate") {
     return (
       <span>

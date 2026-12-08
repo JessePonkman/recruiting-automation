@@ -43,7 +43,7 @@ export function CandidatesPage() {
             {page.items.map((c) => (
               <tr key={c.id}>
                 <td>
-                  <Link to={`/candidates/${c.id}`}>{c.full_name}</Link>
+                  <Link to={`/candidates/${c.id}`}>{c.full_name?.trim() || "Unnamed candidate"}</Link>
                 </td>
                 <td>{c.email ?? ""}</td>
                 <td>{c.phone}</td>
