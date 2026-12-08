@@ -1,6 +1,6 @@
 # AI dev team
 
-Subagents live in `.claude/agents/`. Pipeline: planner → tester (red) → implementer → reviewer → tester (green) → pr-creator → deployer. Run `/dev-team <task>` for the full pipeline or `/dev-team-batch a ;; b` for parallel tasks. Guardrails are hooks in `.claude/hooks/`, not just prompts. Harness regression tasks live in `evals/` (see `evals/run.sh`).
+Subagents live in `.claude/agents/`. Pipeline: planner → tester (red) → implementer → reviewer → tester (green) → pr-creator → deployer. Run `/dev-team <task>` for the full pipeline or `/dev-team-batch a ;; b` for parallel tasks. Run `/dev-team-test <branch|PR|feature>` to QA a branch as a user: it enters that branch's worktree, runs `scripts/qa.sh up` (isolated DB/bucket/ports, throwaway login), drives the app, reports, and leaves it running until you say stop (`scripts/qa.sh down`). Guardrails are hooks in `.claude/hooks/`, not just prompts. Harness regression tasks live in `evals/` (see `evals/run.sh`).
 
 ## Project commands
 Build, lint (+typecheck), format, test, dependency audit: set them in `.claude/project.env` (single source for hooks, agents and evals).

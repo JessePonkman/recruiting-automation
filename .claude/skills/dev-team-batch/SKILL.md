@@ -1,4 +1,5 @@
 ---
+name: dev-team-batch
 description: Run several independent tasks in parallel, each in its own worktree, each ending in its own PR
 argument-hint: <task 1> ;; <task 2> ;; <task 3>
 ---
