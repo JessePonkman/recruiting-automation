@@ -66,6 +66,7 @@ def hr(migrated_engine):
         return {
             "headers": {"Authorization": f"Bearer {create_access_token(user.id)}"},
             "id": user.id,
+            "email": user.email,
         }
 
 
@@ -512,6 +513,15 @@ def _get_scoring(engine, application_id):
         return application.scoring_status, application.scoring_error
 
 
+def _set_scores(engine, application_id, **fields):
+    """Stand-in for the scoring worker: sets score/highlights fields directly on the row."""
+    with Session(engine) as session:
+        application = session.get(Application, application_id)
+        for k, v in fields.items():
+            setattr(application, k, v)
+        session.commit()
+
+
 def test_stage_move_blocked_behind_a_row_lock_rechecks_the_committed_stage(
     client, hr, migrated_engine
 ):
@@ -857,3 +867,216 @@ def test_no_text_cv_still_returns_201_and_marks_failed(migrated_engine, hr):
     row = _reload_app(migrated_engine, app_id)
     assert row.scoring_error  # non-empty; LLM was never called
     assert fake_client.calls == []  # NoTextError is raised before any LLM call
+
+# Detail endpoint – score fields (steps 1-3)
+
+
+def test_detail_returns_score_fields_when_scored(client, hr, migrated_engine):
+    """Step 1: GET /api/applications/{id} returns all scoring fields with their values."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    rationale = {
+        "hard": {"score": 80, "evidence": ["Five years of Python"], "gaps": []},
+        "soft": {"score": 70, "evidence": ["Led a team"], "gaps": ["Little mentoring"]},
+        "cultural": {"score": None, "evidence": [], "gaps": [], "note": "no profile"},
+    }
+    hi = {
+        "strengths": ["Ships Python"],
+        "weaknesses": ["No Kafka"],
+        "summary": "Strong candidate.",
+        "questions": ["Walk me through your last migration."],
+    }
+    _set_scores(
+        migrated_engine,
+        app["id"],
+        scoring_status="done",
+        score_hard=80,
+        score_soft=70,
+        score_cultural=None,
+        score_rationale=rationale,
+        weighted_score=78.4,
+        passed=True,
+        highlights=hi,
+    )
+
+    detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
+
+    assert detail["score_hard"] == 80
+    assert detail["score_soft"] == 70
+    assert detail["score_cultural"] is None
+    assert detail["score_rationale"] == rationale
+    assert pytest.approx(detail["weighted_score"]) == 78.4
+    assert detail["passed"] is True
+    assert detail["highlights"] == hi
+    # scoring_error key must be present and null (not missing)
+    assert "scoring_error" in detail
+    assert detail["scoring_error"] is None
+
+
+def test_detail_includes_all_score_keys_with_null_when_pending(client, hr, migrated_engine):
+    """Step 2a: a freshly created (pending) application has all score keys present and null."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
+
+    for key in (
+        "scoring_error",
+        "score_hard",
+        "score_soft",
+        "score_cultural",
+        "score_rationale",
+        "weighted_score",
+        "passed",
+        "highlights",
+    ):
+        assert key in detail, f"key {key!r} missing from detail response"
+        assert detail[key] is None, f"expected {key!r} to be null, got {detail[key]!r}"
+
+
+def test_detail_includes_scoring_error_and_null_scores_when_failed(client, hr, migrated_engine):
+    """Step 2b: a failed application carries scoring_error and all score fields null."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], "failed", "CV has no extractable text")
+
+    detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
+
+    assert detail["scoring_error"] == "CV has no extractable text"
+    for key in (
+        "score_hard",
+        "score_soft",
+        "score_cultural",
+        "score_rationale",
+        "weighted_score",
+        "passed",
+        "highlights",
+    ):
+        assert key in detail, f"key {key!r} missing from detail response"
+        assert detail[key] is None, f"expected {key!r} to be null, got {detail[key]!r}"
+
+
+def test_detail_returns_stage_events_oldest_first(client, hr, migrated_engine):
+    """Step 3: stage_events has creation event, system event, and HR move in insertion order."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    # Insert a system StageEvent (by_user_id=None) standing in for the scoring worker
+    with Session(migrated_engine) as session:
+        session.add(
+            StageEvent(
+                application_id=app["id"],
+                from_stage="new",
+                to_stage="scored",
+                by_user_id=None,
+            )
+        )
+        session.commit()
+    _set_stage(migrated_engine, app["id"], "scored")
+    r = _move(client, hr, app["id"], "shortlisted", reason="not a fit")
+    assert r.status_code == 200
+
+    detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
+
+    assert "stage_events" in detail
+    events = detail["stage_events"]
+    assert len(events) == 3
+
+    # Event 0: creation – from_stage null, by_user = hr email
+    assert events[0]["from_stage"] is None
+    assert events[0]["to_stage"] == "new"
+    assert events[0]["by_user"] == hr["email"]
+    assert events[0]["reason"] is None
+
+    # Event 1: system (scoring worker) – by_user null
+    assert events[1]["from_stage"] == "new"
+    assert events[1]["to_stage"] == "scored"
+    assert events[1]["by_user"] is None
+
+    # Event 2: HR move with reason
+    assert events[2]["from_stage"] == "scored"
+    assert events[2]["to_stage"] == "shortlisted"
+    assert events[2]["by_user"] == hr["email"]
+    assert events[2]["reason"] == "not a fit"
+
+    # IDs are ascending (oldest first)
+    assert events[0]["id"] < events[1]["id"] < events[2]["id"]
+
+    # Each event has a parseable ISO-8601 timestamp
+    for ev in events:
+        assert isinstance(ev["id"], int)
+        datetime.fromisoformat(ev["at"])  # must not raise
+
+
+def test_detail_stage_events_exclude_other_applications(client, hr, migrated_engine):
+    """Step 3: events from other applications must not bleed into the response."""
+    pos = _position(client, hr)
+    app_a = _created(client, hr, _candidate(migrated_engine), pos)
+    app_b = _created(client, hr, _candidate(migrated_engine), pos)
+    # Move app_b so it has an extra event
+    assert _move(client, hr, app_b["id"], "rejected").status_code == 200
+
+    detail = client.get(f"/api/applications/{app_a['id']}", headers=hr["headers"]).json()
+
+    assert len(detail["stage_events"]) == 1
+    event_ids_in_detail = {ev["id"] for ev in detail["stage_events"]}
+    with Session(migrated_engine) as session:
+        for ev_id in event_ids_in_detail:
+            ev = session.get(StageEvent, ev_id)
+            assert ev.application_id == app_a["id"], (
+                f"event {ev_id} belongs to application {ev.application_id}, not {app_a['id']}"
+            )
+
+
+# Regression guard – list / create / rescore / stage-move keep the original 7 keys (step 4)
+
+_VIEW_KEYS = frozenset(
+    {"id", "candidate_id", "position_id", "source", "referrer", "stage", "scoring_status"}
+)
+
+
+def test_list_response_has_only_view_keys(client, hr, migrated_engine):
+    """Step 4: GET /api/applications returns objects with exactly the 7 original keys."""
+    _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    items = client.get("/api/applications", headers=hr["headers"]).json()
+
+    assert len(items) >= 1
+    for item in items:
+        extra = set(item.keys()) - _VIEW_KEYS
+        assert not extra, f"unexpected keys in list response: {extra}"
+        missing = _VIEW_KEYS - set(item.keys())
+        assert not missing, f"missing keys in list response: {missing}"
+
+
+def test_create_response_has_only_view_keys(client, hr, migrated_engine):
+    """Step 4: POST /api/applications returns exactly the 7 original keys."""
+    r = _apply(client, hr, _candidate(migrated_engine), _position(client, hr))
+    assert r.status_code == 201
+
+    extra = set(r.json().keys()) - _VIEW_KEYS
+    assert not extra, f"unexpected keys in create response: {extra}"
+    missing = _VIEW_KEYS - set(r.json().keys())
+    assert not missing, f"missing keys in create response: {missing}"
+
+
+def test_rescore_response_has_only_view_keys(client, hr, migrated_engine):
+    """Step 4: POST /api/applications/{id}/rescore returns exactly the 7 original keys."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], "failed", "err")
+
+    r = _rescore(client, app["id"], hr["headers"])
+    assert r.status_code == 200
+
+    extra = set(r.json().keys()) - _VIEW_KEYS
+    assert not extra, f"unexpected keys in rescore response: {extra}"
+    missing = _VIEW_KEYS - set(r.json().keys())
+    assert not missing, f"missing keys in rescore response: {missing}"
+
+
+def test_stage_move_response_has_only_view_keys(client, hr, migrated_engine):
+    """Step 4: POST /api/applications/{id}/stage returns exactly the 7 original keys."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    r = _move(client, hr, app["id"], "rejected")
+    assert r.status_code == 200
+
+    extra = set(r.json().keys()) - _VIEW_KEYS
+    assert not extra, f"unexpected keys in stage-move response: {extra}"
+    missing = _VIEW_KEYS - set(r.json().keys())
+    assert not missing, f"missing keys in stage-move response: {missing}"
