@@ -40,3 +40,6 @@ Rules learned from past reviews. Appended by `/dev-team` with the owner's approv
 - Test fakes for LangChain replies must include plain-string content (a str, and str parts in lists), not only object or dict blocks, or parsing bugs on real replies go unseen.
 - Judge scope and size against the branch's real base (`origin/main`) when local `main` is stale. `merge-base HEAD main` counts files that are already merged.
 - After `TestClient.post()` returns, the database already includes whatever the background task committed during that call. A query at that point cannot still show the pre-scoring row.
+- Check a deploy runbook command against the real CLI help or a dry run before approval, and give every service account that touches a resource an explicit IAM grant. Name-grep tests on the doc catch neither.
+- When a runbook passes a secret by name (`docker run -e VAR`), export it inside a subshell so the child sees it and the operator's shell does not keep it.
+- `docker run` does not deliver piped stdin unless `-i` is set, and `-t` makes a password prompt read the terminal instead of the pipe.
