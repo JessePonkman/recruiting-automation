@@ -2,6 +2,25 @@
 
 Recruiting is a web app recruiters use to take in CVs, score each candidate against a position's job description on hard skills, soft skills, and cultural fit, and move applications through a hiring pipeline.
 
+## Proceso
+
+```mermaid
+flowchart TD
+  ingreso[Ingreso] --> nueva[Nueva]
+  nueva --> requisitos[Requisitos excluyentes]
+  requisitos --> puntaje[Puntaje]
+  puntaje --> umbral{"¿Supera el umbral?"}
+  umbral -->|Sí| puntuada[Puntuada]
+  puntuada --> destacados[Aspectos destacados]
+  destacados --> preseleccionada[Preseleccionada]
+  preseleccionada --> entrevista[Entrevista]
+  entrevista --> oferta[Oferta]
+  oferta --> contratada[Contratada]
+  umbral -->|No| bajo[Bajo el umbral]
+```
+
+Ingreso is a manual upload, mail, or Hiring Room. Requisitos excluyentes run before the score. Clearing the bar lands on Puntuada, with aspectos destacados, and you move the person on to Contratada. Missing the bar lands on Bajo el umbral.
+
 ## Prerequisites
 
 From the repo root, Docker Compose is required. Python 3.11 or newer, and Node.js ^20.19.0 or >=22.12.0 (Vite's engines). @testing-library/jest-dom in the frontend lockfile declares node >=22.
@@ -58,7 +77,7 @@ Candidates: upload one or many CVs (PDF or DOCX only, max 10 MB each, max 50 fil
 
 ## Pipeline
 
-The board has nine stages in order: New, Needs review, Scored, Below threshold, Shortlisted, Interview, Offer, Hired, Rejected. Add candidate picks an existing candidate (first page only, up to 100, no search in the dialog) and a source: LinkedIn, Job posting, Email, Manual, or Referral. Referral requires a referrer; any other source must not send one. Cards show source and scoring status (pending, running, done, failed) and link to the application. The board refetches about every 3 seconds while any card is pending or running. Legal moves: Scored to Shortlisted to Interview to Offer to Hired; Rejected from any stage that is not already Rejected; Below threshold to Shortlisted only, with a reason; Needs review to New only, with a reason, which queues scoring again. Any other move is refused and the card stays put. Remove confirms and takes the candidate off that position only; it is refused while scoring is running. Scoring runs triage against must-haves in the job description first: missing must-haves go to Rejected, unclear ones to Needs review, and a pass continues to scores. Scores are 0-100 for hard, soft, and cultural; a blank values profile leaves cultural unset. Passed means weighted score >= threshold and hard >= hard floor. Failing that moves the application to Below threshold and does not delete it. Passers get highlights automatically. The application page shows the CV, triage (or Not triaged yet), pass/fail against the threshold and hard floor, scores with evidence and gaps, highlights (summary, strengths, weaknesses, interview questions that can be copied), and stage history. Generate highlights is shown only while the stage is Below threshold. A failed score stays on the application and shows the error. Sources: Manual points at Candidates; Mail and Hiring Room have Run now and, when unconfigured, show that mail or Hiring Room is not configured on the server; LinkedIn has no integration, and Easy Apply mail with a CV attached is picked up by Mail. Banner, on the position page, previews and downloads banner-position-<id>.png. It is not stored, and job-description edits in that dialog are not saved. It accepts at most 4 PNG, JPEG, or WebP images (Style references and Images that must appear), and each file is capped at 10 MB.
+The main path is drawn in [Proceso](#proceso). The board has nine stages in order: New, Needs review, Scored, Below threshold, Shortlisted, Interview, Offer, Hired, Rejected. Add candidate picks an existing candidate (first page only, up to 100, no search in the dialog) and a source: LinkedIn, Job posting, Email, Manual, or Referral. Referral requires a referrer; any other source must not send one. Cards show source and scoring status (pending, running, done, failed) and link to the application. The board refetches about every 3 seconds while any card is pending or running. Legal moves: Scored to Shortlisted to Interview to Offer to Hired; Rejected from any stage that is not already Rejected; Below threshold to Shortlisted only, with a reason; Needs review to New only, with a reason, which queues scoring again. Any other move is refused and the card stays put. Remove confirms and takes the candidate off that position only; it is refused while scoring is running. Scoring runs triage against must-haves in the job description first: missing must-haves go to Rejected, unclear ones to Needs review, and a pass continues to scores. Scores are 0-100 for hard, soft, and cultural; a blank values profile leaves cultural unset. Passed means weighted score >= threshold and hard >= hard floor. Failing that moves the application to Below threshold and does not delete it. Passers get highlights automatically. The application page shows the CV, triage (or Not triaged yet), pass/fail against the threshold and hard floor, scores with evidence and gaps, highlights (summary, strengths, weaknesses, interview questions that can be copied), and stage history. Generate highlights is shown only while the stage is Below threshold. A failed score stays on the application and shows the error. Sources: Manual points at Candidates; Mail and Hiring Room have Run now and, when unconfigured, show that mail or Hiring Room is not configured on the server; LinkedIn has no integration, and Easy Apply mail with a CV attached is picked up by Mail. Banner, on the position page, previews and downloads banner-position-<id>.png. It is not stored, and job-description edits in that dialog are not saved. It accepts at most 4 PNG, JPEG, or WebP images (Style references and Images that must appear), and each file is capped at 10 MB.
 
 ## Checks
 
