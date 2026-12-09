@@ -1,4 +1,5 @@
 """POST /api/positions/{id}/banner — generate a PNG banner for a position."""
+
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
@@ -39,10 +40,14 @@ def _read_upload(upload: UploadFile) -> tuple[bytes, str]:
     """Read upload (up to cap+1 bytes), validate size and image type. Returns (data, sniffed_mime)."""
     data = upload.file.read(MAX_CV_BYTES + 1)
     if len(data) > MAX_CV_BYTES:
-        raise HTTPException(status_code=422, detail="File exceeds the maximum allowed size")
+        raise HTTPException(
+            status_code=422, detail="File exceeds the maximum allowed size"
+        )
     mime = _sniff_mime(data)
     if mime is None:
-        raise HTTPException(status_code=422, detail="Only PNG, JPEG, and WebP images are accepted")
+        raise HTTPException(
+            status_code=422, detail="Only PNG, JPEG, and WebP images are accepted"
+        )
     return data, mime
 
 
@@ -55,7 +60,9 @@ def generate_banner(
     references: Annotated[list[UploadFile], File()] = [],  # noqa: B006
     images: Annotated[list[UploadFile], File()] = [],  # noqa: B006
     db: Annotated[Session, Depends(get_db)] = None,  # type: ignore[assignment]
-    generator: Annotated[Callable[[str, list], bytes] | None, Depends(get_image_generator)] = None,
+    generator: Annotated[
+        Callable[[str, list], bytes] | None, Depends(get_image_generator)
+    ] = None,
 ) -> Response:
     """Generate a banner PNG for the given position."""
     if not jd_text.strip():

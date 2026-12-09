@@ -619,8 +619,16 @@ JD_WITH_REQUIREMENTS = (
 
 TRIAGE_ALL_MET = {
     "filters": [
-        {"requirement": "3+ años de Python", "verdict": "met", "evidence": ["six years of Python"]},
-        {"requirement": "Inglés avanzado", "verdict": "met", "evidence": ["native English"]},
+        {
+            "requirement": "3+ años de Python",
+            "verdict": "met",
+            "evidence": ["six years of Python"],
+        },
+        {
+            "requirement": "Inglés avanzado",
+            "verdict": "met",
+            "evidence": ["native English"],
+        },
     ]
 }
 
@@ -705,7 +713,9 @@ def test_triage_rejected_writes_one_system_stage_event_new_to_rejected(migrated_
 # ---------------------------------------------------------------------------
 
 
-def test_triage_needs_review_saves_triage_sets_stage_needs_review_no_scoring(migrated_engine):
+def test_triage_needs_review_saves_triage_sets_stage_needs_review_no_scoring(
+    migrated_engine,
+):
     """Step 6: when triage outcome is 'needs_review', stage becomes needs_review, scores null.
 
     RED failure: application.triage is None (AttributeError) because triage is not wired in.
@@ -726,7 +736,9 @@ def test_triage_needs_review_saves_triage_sets_stage_needs_review_no_scoring(mig
     assert len(client.calls) == 1  # only triage, no scoring
 
 
-def test_triage_needs_review_writes_one_system_stage_event_new_to_needs_review(migrated_engine):
+def test_triage_needs_review_writes_one_system_stage_event_new_to_needs_review(
+    migrated_engine,
+):
     """Step 6: a system StageEvent new→needs_review with reason naming the unknown requirement.
 
     RED failure: same as above.
@@ -866,10 +878,10 @@ def test_hr_lock_during_triage_non_pass_outcome_triage_saved_scoring_skipped(
     application = reload(migrated_engine, application_id)
     assert application.triage is not None  # RED: AttributeError
     assert application.triage["outcome"] == "rejected"
-    assert application.stage == "rejected"      # HR's stage kept
+    assert application.stage == "rejected"  # HR's stage kept
     assert application.scoring_status == "done"
-    assert application.score_hard is None       # scoring was skipped
-    assert len(client.calls) == 1               # only triage, no scoring
+    assert application.score_hard is None  # scoring was skipped
+    assert len(client.calls) == 1  # only triage, no scoring
     # Exactly one stage event (HR's). Without with_for_update on the triage refresh,
     # triage would see stage='new', create its own system 'new->rejected' event, and then
     # HR's thread commits another one after the 15-second timeout — giving two events.
@@ -898,9 +910,9 @@ def test_hr_move_during_triage_pass_outcome_keeps_hr_stage_but_scores(migrated_e
     application = reload(migrated_engine, application_id)
     assert application.triage is not None  # RED: AttributeError
     assert application.triage["outcome"] == "passed"
-    assert application.stage == "rejected"      # HR's stage kept
-    assert application.score_hard == 72         # scoring ran
-    assert len(client.calls) == 3               # triage + scoring + highlights
+    assert application.stage == "rejected"  # HR's stage kept
+    assert application.score_hard == 72  # scoring ran
+    assert len(client.calls) == 3  # triage + scoring + highlights
 
 
 # ---------------------------------------------------------------------------

@@ -195,7 +195,9 @@ def delete_application(
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found")
     if application.scoring_status == "running":
-        raise HTTPException(status_code=409, detail="Cannot remove while scoring is running")
+        raise HTTPException(
+            status_code=409, detail="Cannot remove while scoring is running"
+        )
     view = _view(application)
     db.execute(delete(StageEvent).where(StageEvent.application_id == application_id))
     db.delete(application)

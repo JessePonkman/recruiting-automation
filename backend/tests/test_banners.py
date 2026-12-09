@@ -5,6 +5,7 @@ This file imports app.routers.banners at the top level.  If that module does
 not exist yet the entire file fails to collect — which is the expected RED
 phase failure.  Each test name below maps to the failing behaviour.
 """
+
 import io
 import uuid
 
@@ -182,7 +183,10 @@ def test_banner_endpoint_content_disposition_names_file(migrated_engine, auth):
         headers=auth,
     )
 
-    assert r.headers["content-disposition"] == f'attachment; filename="banner-position-{pid}.png"'
+    assert (
+        r.headers["content-disposition"]
+        == f'attachment; filename="banner-position-{pid}.png"'
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +224,9 @@ def test_banner_prompt_contains_portrait_a4_instruction(migrated_engine, auth):
     assert "A4" in prompt or "210" in prompt or "portrait" in prompt.lower()
 
 
-def test_banner_reference_files_are_labeled_style_reference_and_do_not_copy(migrated_engine, auth):
+def test_banner_reference_files_are_labeled_style_reference_and_do_not_copy(
+    migrated_engine, auth
+):
     c, calls = _client_and_calls(migrated_engine)
     position = _create_position(c, auth)
     png_bytes = _make_png()
@@ -260,11 +266,17 @@ def test_banner_must_include_files_are_labeled_must_appear(migrated_engine, auth
     images = calls[0]["images"]
     assert len(images) == 1
     label, data, _mime = images[0]
-    assert "must" in label.lower() or "appear" in label.lower() or "include" in label.lower()
+    assert (
+        "must" in label.lower()
+        or "appear" in label.lower()
+        or "include" in label.lower()
+    )
     assert data == png_bytes
 
 
-def test_banner_reference_and_must_include_files_keep_upload_order(migrated_engine, auth):
+def test_banner_reference_and_must_include_files_keep_upload_order(
+    migrated_engine, auth
+):
     c, calls = _client_and_calls(migrated_engine)
     position = _create_position(c, auth)
     png_a = _make_png(1, 1)

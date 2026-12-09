@@ -191,8 +191,12 @@ def test_drain_scores_all_pending_new_applications(migrated_engine):
         merged_storage.blobs.update(s.blobs)
     # 2 applications × (triage + scoring + highlights) = 6 scripted responses
     client = FakeClient(
-        TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
-        TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
+        TRIAGE_PASS,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
+        TRIAGE_PASS,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
     )
 
     drain(sessionmaker(migrated_engine), client=client, storage=merged_storage)

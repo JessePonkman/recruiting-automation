@@ -445,7 +445,9 @@ def edit_body(**overrides):
 
 def test_put_replaces_fields_and_normalizes_email_and_linkedin(client, auth):
     n = uid()
-    created = upload(client, auth, full_name="Old Name", email=f"old-{n}@example.com").json()
+    created = upload(
+        client, auth, full_name="Old Name", email=f"old-{n}@example.com"
+    ).json()
 
     r = client.put(
         f"/api/candidates/{created['id']}",
@@ -482,7 +484,9 @@ def test_put_with_blank_email_and_linkedin_stores_null(client, auth):
         linkedin_url=f"https://www.linkedin.com/in/blank-{n}",
     ).json()
 
-    r = client.put(f"/api/candidates/{created['id']}", headers=auth, json=edit_body(full_name="X"))
+    r = client.put(
+        f"/api/candidates/{created['id']}", headers=auth, json=edit_body(full_name="X")
+    )
 
     assert r.status_code == 200
     assert r.json()["email"] is None
@@ -502,7 +506,9 @@ def test_put_with_non_string_field_is_422_and_changes_nothing(client, auth):
     n = uid()
     created = upload(client, auth, email=f"keep-{n}@example.com").json()
 
-    r = client.put(f"/api/candidates/{created['id']}", headers=auth, json=edit_body(email=5))
+    r = client.put(
+        f"/api/candidates/{created['id']}", headers=auth, json=edit_body(email=5)
+    )
 
     assert r.status_code == 422
     got = client.get(f"/api/candidates/{created['id']}", headers=auth).json()
@@ -521,7 +527,10 @@ def test_put_with_another_candidates_email_is_409_and_changes_nothing(client, au
     )
 
     assert r.status_code == 409
-    assert r.json()["detail"] == {"message": "Candidate already exists", "candidate_id": a["id"]}
+    assert r.json()["detail"] == {
+        "message": "Candidate already exists",
+        "candidate_id": a["id"],
+    }
     got = client.get(f"/api/candidates/{b['id']}", headers=auth).json()
     assert got["email"] == f"b-{n}@example.com"
     assert got["full_name"] == "Bee"
@@ -550,7 +559,9 @@ def test_put_with_own_email_in_other_case_is_not_a_collision(client, auth):
     a = upload(client, auth, email=f"own-{n}@example.com").json()
 
     r = client.put(
-        f"/api/candidates/{a['id']}", headers=auth, json=edit_body(email=f"OWN-{n}@example.com")
+        f"/api/candidates/{a['id']}",
+        headers=auth,
+        json=edit_body(email=f"OWN-{n}@example.com"),
     )
 
     assert r.status_code == 200
