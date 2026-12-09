@@ -41,6 +41,11 @@ class FakeS3:
         self.buckets.add(Bucket)
         self.created.append(Bucket)
 
+    def delete_object(self, Bucket, Key):
+        self.objects.pop((Bucket, Key), None)
+        self.deleted_keys = getattr(self, "deleted_keys", [])
+        self.deleted_keys.append(Key)
+
 
 class _Body:
     def __init__(self, data):
@@ -113,3 +118,21 @@ def test_ensure_bucket_leaves_existing_bucket_alone():
     make_storage(client, create_bucket=True).ensure_bucket()
 
     assert client.created == []
+
+
+# Step 5: BlobStorage.delete(key)
+
+
+def test_delete_calls_delete_object_and_removes_key():
+    """BlobStorage.delete(key) calls client.delete_object and the key is no longer gettable."""
+    client = FakeS3(buckets={"docs"})
+    s = make_storage(client)
+    s.put("cv/abc.pdf", b"data", "application/pdf")
+
+    s.delete("cv/abc.pdf")
+
+    assert "cv/abc.pdf" in client.deleted_keys
+    with pytest.raises(NotFound):
+        s.get("cv/abc.pdf")
+
+
