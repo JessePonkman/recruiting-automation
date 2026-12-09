@@ -26,3 +26,4 @@ class Settings(BaseSettings):
     IMAP_USER: str = ""
     IMAP_PASSWORD: str = ""
     IMAP_FOLDER: str = "INBOX"
+    FRONTEND_DIST: str = ""

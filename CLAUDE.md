@@ -5,8 +5,8 @@ Subagents live in `.claude/agents/`. Pipeline: planner → tester (red) → impl
 ## Project commands
 Build, lint (+typecheck), format, test, dependency audit: set them in `.claude/project.env` (single source for hooks, agents and evals).
 - Run / e2e check: `docker compose up -d` then `uvicorn app.main:app` (backend/) and `npm run dev` (frontend/). Details in README after T01.
-- Deploy (staging) (TODO):
-- Deploy (prod) (TODO):
+- Deploy (staging): no staging environment; prod only.
+- Deploy (prod): `scripts/deploy-gcp.sh` (see DEPLOY.md; smoke with `scripts/smoke.sh`).
 
 ## Conventions
 - Test first: tests are written (and seen failing for the right reason) before code. Tests assert behavior through the public interface, never implementation.
