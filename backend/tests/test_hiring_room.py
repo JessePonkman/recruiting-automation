@@ -12,7 +12,7 @@ from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, FakeClient
+from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, TRIAGE_PASS, FakeClient
 
 from app.hiring_room import main
 from app.hiring_room_mock import create_app
@@ -322,7 +322,7 @@ def test_open_position_creates_application_and_scores(
     engine, base_url, mock_app, monkeypatch
 ):
     position_id = _position(engine)
-    scorer = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    scorer = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     code, _, client = run(
         monkeypatch,
         engine,
@@ -354,7 +354,7 @@ def test_open_position_creates_application_and_scores(
         opened = [event for event in events if event.to_stage == "new"]
         assert len(opened) == 1
         assert opened[0].by_user_id is None
-    assert len(scorer.calls) == 2
+    assert len(scorer.calls) == 3
 
 
 def _hiring_room_people(engine):

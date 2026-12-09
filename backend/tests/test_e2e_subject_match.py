@@ -33,7 +33,7 @@ from app.routers.candidates import get_storage as _get_storage_fn
 from sqlalchemy import select
 
 # Import scripted payloads and the FakeClient from the scoring unit tests.
-from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, FakeClient
+from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, TRIAGE_PASS, FakeClient
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -264,11 +264,11 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
             "Data analyst",
         )
 
-        # 3 applications need 3 score + 3 highlights = 6 LLM calls total
+        # 3 applications: triage + score + highlights each = 9 LLM calls
         fake_client = FakeClient(
-            GOOD_SCORES, GOOD_HIGHLIGHTS,
-            GOOD_SCORES, GOOD_HIGHLIGHTS,
-            GOOD_SCORES, GOOD_HIGHLIGHTS,
+            TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
+            TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
+            TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
         )
 
         from app.llm import structured as llm_structured
@@ -295,9 +295,10 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
         # Monkeypatch IMAP
         monkeypatch.setattr(imaplib, "IMAP4_SSL", fake_server.connect)
 
-        # Monkeypatch scoring and highlights (never call the real API)
+        # Monkeypatch scoring, highlights, and triage (never call the real API)
         monkeypatch.setattr("app.scoring.structured", patched_structured)
         monkeypatch.setattr("app.highlights.structured", patched_structured)
+        monkeypatch.setattr("app.triage.structured", patched_structured)
 
         # Run the real module entry point
         saved_argv = sys.argv[:]
@@ -367,9 +368,9 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
         assert fake_server.seen == {"1", "2", "3", "4"}, \
             f"FakeServer.seen: {fake_server.seen}"
 
-        # FakeClient: exactly 6 calls
-        assert len(fake_client.calls) == 6, \
-            f"FakeClient received {len(fake_client.calls)} calls, expected 6"
+        # FakeClient: exactly 9 calls (triage, score, highlights for each application)
+        assert len(fake_client.calls) == 9, \
+            f"FakeClient received {len(fake_client.calls)} calls, expected 9"
 
         # Log checks
         log_text = caplog.text

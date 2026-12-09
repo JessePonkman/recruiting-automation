@@ -11,7 +11,7 @@ import pytest
 from alembic import command
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, FakeClient
+from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, TRIAGE_PASS, FakeClient
 
 from app.email_ingest import ImapMailbox, MailItem, ingest_email, main
 from app.llm import structured as llm_structured
@@ -498,6 +498,7 @@ def script_llm(monkeypatch, *payloads):
 
     monkeypatch.setattr("app.scoring.structured", wrapped)
     monkeypatch.setattr("app.highlights.structured", wrapped)
+    monkeypatch.setattr("app.triage.structured", wrapped)
     return fake
 
 
@@ -507,6 +508,7 @@ def forbid_llm(monkeypatch):
 
     monkeypatch.setattr("app.scoring.structured", boom)
     monkeypatch.setattr("app.highlights.structured", boom)
+    monkeypatch.setattr("app.triage.structured", boom)
     monkeypatch.setattr("app.llm.structured", boom)
 
 
@@ -551,7 +553,7 @@ def test_subject_no_match_stores_candidate_only(mail_engine, storage, monkeypatc
 def test_two_attachments_open_one_application(
     mail_engine, storage, monkeypatch, caplog
 ):
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     add_position(mail_engine, title="Backend engineer")
     mailbox = FakeMailbox(
@@ -579,7 +581,7 @@ def test_two_attachments_open_one_application(
 def test_open_position_is_scored_by_the_existing_drain(
     mail_engine, storage, monkeypatch
 ):
-    fake = script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    fake = script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     position_id = add_position(mail_engine, title="Backend engineer")
     mailbox = FakeMailbox(
@@ -612,7 +614,7 @@ def test_open_position_is_scored_by_the_existing_drain(
         (None, "new", None),
         ("new", "scored", None),
     ]
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == 3
     assert mailbox.read == ["1"]
 
 
@@ -721,7 +723,7 @@ def test_existing_application_is_logged_and_the_poll_continues(
 def test_duplicate_candidate_can_apply_to_another_open_position(
     mail_engine, storage, monkeypatch
 ):
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     pdf = sample_pdf()
     run_ingest(
@@ -930,7 +932,7 @@ def test_unusable_message_does_not_drain_pending_work(
 
 def test_subject_match_opens_and_scores_application(mail_engine, storage, monkeypatch):
     """An unread mail with a matching subject and usable PDF → application opened, drained, scored."""
-    fake = script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    fake = script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     position_id = add_position(mail_engine, title="Backend engineer")
     mailbox = FakeMailbox(
@@ -959,7 +961,7 @@ def test_subject_match_opens_and_scores_application(mail_engine, storage, monkey
         (None, "new", None),
         ("new", "scored", None),
     ]
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == 3
     assert mailbox.read == ["1"]
 
 
@@ -970,7 +972,7 @@ def test_subject_match_opens_and_scores_application(mail_engine, storage, monkey
 
 def test_subject_match_case_insensitive(mail_engine, storage, monkeypatch):
     """Subject is casefolded: 'cv - BACKEND ENGINEER' matches 'Backend engineer'."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     add_position(mail_engine, title="Backend engineer")
     mailbox = FakeMailbox(
@@ -992,7 +994,7 @@ def test_subject_match_case_insensitive(mail_engine, storage, monkeypatch):
 
 def test_subject_match_collapsed_whitespace(mail_engine, storage, monkeypatch):
     """Repeated whitespace in subject and title is collapsed before matching."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     add_position(mail_engine, title="Backend engineer")
     mailbox = FakeMailbox(
@@ -1014,7 +1016,7 @@ def test_subject_match_collapsed_whitespace(mail_engine, storage, monkeypatch):
 
 def test_subject_re_prefix_matches(mail_engine, storage, monkeypatch):
     """'Re: Backend engineer' matches 'Backend engineer'."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     add_position(mail_engine, title="Backend engineer")
     mailbox = FakeMailbox(
@@ -1035,7 +1037,7 @@ def test_subject_re_prefix_matches(mail_engine, storage, monkeypatch):
 
 def test_subject_whole_word_no_partial_match(mail_engine, storage, monkeypatch):
     """'Backend engineering lead' does NOT match; 'Re: Backend engineer' does."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email_no = unique_email()
     email_yes = unique_email()
     add_position(mail_engine, title="Backend engineer")
@@ -1110,7 +1112,7 @@ def test_subject_rfc2047_encoded_title_matches(mail_engine, storage, monkeypatch
     """RFC 2047 encoded subject is decoded before matching."""
     from email.header import Header
 
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     add_position(mail_engine, title="Développeur Python")
     # Encode the subject as RFC 2047 (non-ASCII forces encoding)
@@ -1167,7 +1169,15 @@ def test_subject_multiple_matches_opens_multiple_applications(
     mail_engine, storage, monkeypatch
 ):
     """Subject matching two position titles → two applications, both scored."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(
+        monkeypatch,
+        TRIAGE_PASS,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
+        TRIAGE_PASS,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
+    )
     email = unique_email()
     be_id = add_position(mail_engine, title="Backend engineer")
     da_id = add_position(mail_engine, title="Data analyst")
@@ -1197,7 +1207,15 @@ def test_subject_multiple_matches_opens_multiple_applications(
 
 def test_subject_nested_titles_both_match(mail_engine, storage, monkeypatch):
     """Subject 'CV Backend engineer' matches both 'Engineer' and 'Backend engineer'."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(
+        monkeypatch,
+        TRIAGE_PASS,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
+        TRIAGE_PASS,
+        GOOD_SCORES,
+        GOOD_HIGHLIGHTS,
+    )
     email = unique_email()
     be_id = add_position(mail_engine, title="Backend engineer")
     eng_id = add_position(mail_engine, title="Engineer")
@@ -1225,7 +1243,7 @@ def test_subject_two_attachments_one_app_per_matched_position(
     mail_engine, storage, monkeypatch, caplog
 ):
     """Two CV attachments that resolve to the same candidate → one app per matched position."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     pdf = sample_pdf()
     add_position(mail_engine, title="Backend engineer")
@@ -1258,7 +1276,7 @@ def test_subject_existing_pair_logged_others_scored(
     mail_engine, storage, monkeypatch, caplog
 ):
     """Pre-existing application for one matched position is skipped; the other is scored."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     be_id = add_position(mail_engine, title="Backend engineer")
     da_id = add_position(mail_engine, title="Data analyst")
@@ -1470,7 +1488,7 @@ def test_subject_closed_position_no_app_logged(
 
 def test_subject_open_and_closed_only_open_gets_app(mail_engine, storage, monkeypatch):
     """Subject matches open + closed position → only the open one gets an application."""
-    script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     open_id = add_position(mail_engine, title="Backend engineer", status="open")
     add_position(mail_engine, title="Data analyst", status="closed")
@@ -1535,7 +1553,7 @@ def test_cli_subject_match_opens_and_scores_application(
 ):
     """main(['--once']) with a subject-matching mail creates and scores one application."""
     set_imap_env(monkeypatch)
-    fake = script_llm(monkeypatch, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    fake = script_llm(monkeypatch, TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     email = unique_email()
     position_id = add_position(mail_engine, title="Backend engineer")
     imap.messages["1"] = make_mail(
@@ -1568,7 +1586,7 @@ def test_cli_subject_match_opens_and_scores_application(
         ("new", "scored", None),
     ]
     assert imap.seen == {"1"}
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == 3
 
 
 # ---------------------------------------------------------------------------
