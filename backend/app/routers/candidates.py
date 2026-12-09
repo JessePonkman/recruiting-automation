@@ -9,14 +9,14 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import normalize_email, protected
 from app.config import Settings
 from app.db import get_db
-from app.models import Candidate
+from app.models import Application, Candidate, StageEvent
 from app.storage import BlobStorage
 
 # The protected router carries the auth dependency and the /api prefix; this module's routes live under it.
@@ -90,8 +90,10 @@ def _candidate_json(c: Candidate) -> dict:
     }
 
 
-def _get_or_404(db: Session, candidate_id: int) -> Candidate:
-    candidate = db.get(Candidate, candidate_id)
+def _get_or_404(
+    db: Session, candidate_id: int, *, for_update: bool = False
+) -> Candidate:
+    candidate = db.get(Candidate, candidate_id, with_for_update=for_update)
     if candidate is None:
         raise HTTPException(status_code=404, detail="Candidate not found")
     return candidate
@@ -285,3 +287,32 @@ def update_candidate(
             raise
         raise _duplicate_409(other.id)
     return _candidate_json(candidate)
+
+
+@router.delete("/candidates/{candidate_id}")
+def delete_candidate(
+    candidate_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    storage: Annotated[BlobStorage, Depends(get_storage)],
+):
+    candidate = _get_or_404(db, candidate_id, for_update=True)
+    applications = db.scalars(
+        select(Application)
+        .where(Application.candidate_id == candidate_id)
+        .with_for_update()
+    ).all()
+    if any(row.scoring_status == "running" for row in applications):
+        raise HTTPException(
+            status_code=409, detail="Cannot delete while scoring is running"
+        )
+    body = _candidate_json(candidate)
+    key = candidate.cv_blob_key
+    ids = [row.id for row in applications]
+    if ids:
+        db.execute(delete(StageEvent).where(StageEvent.application_id.in_(ids)))
+        for row in applications:
+            db.delete(row)
+    db.delete(candidate)
+    db.commit()
+    storage.delete(key)
+    return body
