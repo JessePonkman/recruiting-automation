@@ -1,8 +1,9 @@
 """Worker: turn CVs sent to an HR inbox into candidates, via the same store_cv path as the upload endpoints.
 
-A recipient plus-address (local-part +<position id> on To, Cc, Delivered-To, or
-Envelope-To) also opens an application with source email and scores it with
-worker.drain. No plus-address keeps the candidate-only behavior.
+The subject line drives position matching: for every open position whose title appears as
+whole words (case-insensitive, whitespace-collapsed) in the email subject, one application
+is opened with source=email and scored with worker.drain.  A subject that matches no open
+position keeps the candidate-only behaviour.
 
 Run: python -m app.email_ingest [--once] [--every SECONDS]
 """
@@ -12,16 +13,18 @@ import email
 import imaplib
 import io
 import logging
+import re
 import ssl
 import sys
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from email.header import decode_header, make_header
-from email.utils import getaddresses, parseaddr
+from email.utils import parseaddr
 from typing import Self
 
 from fastapi import UploadFile
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -29,10 +32,6 @@ from app.config import Settings
 from app.db import session_maker
 from app.models import Application, Position, StageEvent
 from app.routers.candidates import CvRejected, DuplicateCv, get_storage, store_cv
-
-# position.id is int4; a longer digit tag is an unknown id, not a query
-_MAX_POSITION_ID = 2_147_483_647
-_RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "Envelope-To")
 
 log = logging.getLogger(__name__)
 
@@ -101,19 +100,41 @@ def _sender(message) -> tuple[str, str]:
     return str(make_header(decode_header(name))), address
 
 
-def _position_ids(message) -> list[int]:
-    headers: list[str] = []
-    for name in _RECIPIENT_HEADERS:
-        headers.extend(message.get_all(name, []))
-    found: list[int] = []
-    for _display, address in getaddresses(headers):
-        tag = address.split("@", 1)[0].partition("+")[2]
-        if not (tag.isascii() and tag.isdigit()):
-            continue
-        position_id = int(tag)
-        if position_id not in found:
-            found.append(position_id)
-    return found
+def _decode_subject(message) -> str | None:
+    """Return the decoded Subject header or None if absent.
+
+    Falls back to the raw header string on LookupError (unknown charset) or
+    UnicodeDecodeError (bad encoded bytes) so the mail is still marked read.
+    """
+    raw = message.get("Subject")
+    if raw is None:
+        return None
+    try:
+        return str(make_header(decode_header(raw)))
+    except (LookupError, UnicodeDecodeError):
+        return raw
+
+
+def _normalize(text: str) -> str:
+    """Casefold and collapse all whitespace runs to a single space."""
+    return re.sub(r"\s+", " ", text.casefold()).strip()
+
+
+def _match_positions(db: Session, subject: str | None) -> list[Position]:
+    """Return every Position whose title appears as whole words in the subject."""
+    if not subject:
+        return []
+    normalized_subject = _normalize(subject)
+    if not normalized_subject:
+        return []
+    positions = list(db.scalars(select(Position)))
+    matched = []
+    for position in positions:
+        normalized_title = _normalize(position.title)
+        pattern = r"(?<!\w)" + re.escape(normalized_title) + r"(?!\w)"
+        if re.search(pattern, normalized_subject):
+            matched.append(position)
+    return matched
 
 
 def _stored_candidate_ids(db: Session, storage, message, item: MailItem) -> list[int]:
@@ -144,26 +165,11 @@ def _stored_candidate_ids(db: Session, storage, message, item: MailItem) -> list
 
 
 def _open_application(
-    db: Session, candidate_id: int, position_id: int, uid: str
+    db: Session, candidate_id: int, position: Position, uid: str
 ) -> bool:
-    position = None if position_id > _MAX_POSITION_ID else db.get(Position, position_id)
-    if position is None:
-        log.info(
-            "message %s: position %s not found, no application created",
-            uid,
-            position_id,
-        )
-        return False
-    if position.status == "closed":
-        log.info(
-            "message %s: position %s is closed, no application created",
-            uid,
-            position_id,
-        )
-        return False
     application = Application(
         candidate_id=candidate_id,
-        position_id=position_id,
+        position_id=position.id,
         source="email",
         referrer=None,
         stage="new",
@@ -182,21 +188,42 @@ def _open_application(
             "message %s: application already exists for candidate %s and position %s",
             uid,
             candidate_id,
-            position_id,
+            position.id,
         )
         return False
     return True
 
 
+def _filter_positions(matched: list[Position], uid: str) -> list[Position]:
+    """Log closed matches and return only the open ones."""
+    open_positions = []
+    for position in matched:
+        if position.status == "closed":
+            log.info(
+                "message %s: position %s is closed, no application created",
+                uid,
+                position.id,
+            )
+        else:
+            open_positions.append(position)
+    return open_positions
+
+
 def _open_for_message(db: Session, message, candidate_ids: list[int], uid: str) -> bool:
+    subject = _decode_subject(message)
+    matched = _match_positions(db, subject)
+    if not matched:
+        log.info("message %s: no position matched the subject", uid)
+        return False
+    open_positions = _filter_positions(matched, uid)
     opened = False
     seen: set[int] = set()
     for candidate_id in candidate_ids:
         if candidate_id in seen:
             continue
         seen.add(candidate_id)
-        for position_id in _position_ids(message):
-            if _open_application(db, candidate_id, position_id, uid):
+        for position in open_positions:
+            if _open_application(db, candidate_id, position, uid):
                 opened = True
     return opened
 
