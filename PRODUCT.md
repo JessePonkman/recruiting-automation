@@ -18,7 +18,7 @@ Ingest CVs, score each candidate against a position's job description on three p
 Scoring against the JD and the company values profile, with a logged HR override when a candidate falls below the threshold.
 
 ## Operating Context
-Pipeline board with 8 stages: new, scored, below threshold, shortlisted, interview, offer, hired, rejected. Candidates arrive by LinkedIn, job posting, email, manual upload or referral.
+Pipeline board with nine stages in board order: New, Needs review, Scored, Below threshold, Shortlisted, Interview, Offer, Hired, Rejected (stored as new, needs_review, scored, below_threshold, shortlisted, interview, offer, hired, rejected). Candidates arrive by LinkedIn, job posting, email, manual upload or referral.
 
 ## Capabilities and Constraints
 Routes: login, positions (list, form, pipeline board), candidates (list, detail), application detail. Stack: Vite, React, TypeScript, no UI library, no web fonts. Product name in the header: "Recruiting" (inferred from the page title).
