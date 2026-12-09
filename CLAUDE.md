@@ -36,3 +36,7 @@ Rules learned from past reviews. Appended by `/dev-team` with the owner's approv
 - To wait for a lock in a Postgres test, poll `pg_stat_activity` from an AUTOCOMMIT connection: inside one transaction it returns a cached snapshot, so the wait is never seen.
 - A test for a row lock must have a competing transaction actually holding the lock at that moment; if the competitor commits first, the lock is never exercised (mutation testing will show `with_for_update` surviving).
 - In frontend tests, stub every request a page makes (e.g. the CV fetch on `CandidateDetailPage`), not only the one under test: an unstubbed call can render its own `role="alert"` (CvViewer's 404) and make `getByRole('alert')` ambiguous.
+- When a matching rule is removed, re-point or delete every test that still sets up the old trigger. Otherwise the test passes through the "nothing matched" path and no longer covers what its name claims.
+- A test that a path does not call drain must enter that path, and it must leave a pending row that drain would change. An early return on an empty queue hides the bug.
+- Scope and quality checks diff against local `main`. When that ref is behind `origin/main`, judge the change against the branch parent, and run mutation only on the files this task changed.
+- Vendored quality-tool environments need `tree-sitter-language-pack==1.29.0`. The mutator environment has no pytest, so mutation has to call the project interpreter by an absolute path.
