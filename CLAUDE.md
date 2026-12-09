@@ -44,3 +44,4 @@ Rules learned from past reviews. Appended by `/dev-team` with the owner's approv
 - A test that a path does not call drain must enter that path, and it must leave a pending row that drain would change. An early return on an empty queue hides the bug.
 - Scope and quality checks diff against local `main`. When that ref is behind `origin/main`, judge the change against the branch parent, and run mutation only on the files this task changed.
 - Vendored quality-tool environments need `tree-sitter-language-pack==1.29.0`. The mutator environment has no pytest, so mutation has to call the project interpreter by an absolute path.
+- A blank `KEY=` in an env example is a set empty string after copy, not the code's default.
