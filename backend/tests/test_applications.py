@@ -431,7 +431,8 @@ def test_applications_and_events_cannot_be_updated_or_deleted(
     path = f"/api/applications/{app['id']}"
     assert client.get(path, headers=hr["headers"]).status_code == 200
 
-    for method in ["put", "patch", "delete"]:
+    # DELETE is now a real operation (remove-readd ticket, step 1); only PUT and PATCH stay 405.
+    for method in ["put", "patch"]:
         assert getattr(client, method)(path, headers=hr["headers"]).status_code == 405
     assert client.delete(f"{path}/stage", headers=hr["headers"]).status_code == 405
     assert (
@@ -1252,3 +1253,282 @@ def test_needs_review_to_other_stage_returns_422(client, hr, migrated_engine):
     for to_stage in ["scored", "shortlisted", "interview", "hired"]:
         r = _move(client, hr, app["id"], to_stage)
         assert r.status_code == 422, f"expected 422 for needs_review → {to_stage}"
+
+# ---------------------------------------------------------------------------
+# DELETE application – remove-readd ticket
+# ---------------------------------------------------------------------------
+
+
+def test_delete_removes_application_and_stage_events_returns_view(
+    client, hr, migrated_engine
+):
+    """Step 1: DELETE returns 200 with the 7-key view.
+    After the call: GET 404, list no longer includes it, stage_events are gone,
+    but the candidate row is intact."""
+    candidate_id = _candidate(migrated_engine)
+    position_id = _position(client, hr)
+    app = _created(client, hr, candidate_id, position_id)
+    app_id = app["id"]
+    # sanity: row is there before the delete
+    assert client.get(f"/api/applications/{app_id}", headers=hr["headers"]).status_code == 200
+
+    r = client.delete(f"/api/applications/{app_id}", headers=hr["headers"])
+
+    assert r.status_code == 200
+    body = r.json()
+    # returns exactly the 7-key view
+    assert set(body.keys()) == set(_VIEW_KEYS)
+    assert body["id"] == app_id
+    assert body["candidate_id"] == candidate_id
+    assert body["position_id"] == position_id
+    # row is gone
+    assert (
+        client.get(f"/api/applications/{app_id}", headers=hr["headers"]).status_code
+        == 404
+    )
+    # list no longer includes the removed application
+    listed = client.get(
+        f"/api/applications?position_id={position_id}", headers=hr["headers"]
+    ).json()
+    assert app_id not in [a["id"] for a in listed]
+    # stage_events for this application are deleted too
+    with Session(migrated_engine) as session:
+        remaining = session.scalars(
+            select(StageEvent).where(StageEvent.application_id == app_id)
+        ).all()
+        assert list(remaining) == []
+    # candidate row survives
+    with Session(migrated_engine) as session:
+        assert session.get(Candidate, candidate_id) is not None
+
+
+def test_delete_response_has_only_view_keys(client, hr, migrated_engine):
+    """Step 1: DELETE /api/applications/{id} response has exactly the 7 original view keys."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    r = client.delete(f"/api/applications/{app['id']}", headers=hr["headers"])
+
+    assert r.status_code == 200
+    extra = set(r.json().keys()) - _VIEW_KEYS
+    assert not extra, f"unexpected keys in delete response: {extra}"
+    missing = _VIEW_KEYS - set(r.json().keys())
+    assert not missing, f"missing keys in delete response: {missing}"
+
+
+def test_delete_removes_application_from_any_stage(client, hr, migrated_engine):
+    """Step 1: Removal is allowed from any pipeline stage (not just 'new')."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_stage(migrated_engine, app["id"], "shortlisted")
+
+    r = client.delete(f"/api/applications/{app['id']}", headers=hr["headers"])
+
+    assert r.status_code == 200
+    with Session(migrated_engine) as session:
+        assert session.get(Application, app["id"]) is None
+
+
+def test_delete_unknown_application_returns_404(client, hr, migrated_engine):
+    """Step 2: DELETE on an unknown id returns 404 'Application not found'."""
+    r = client.delete("/api/applications/999999999", headers=hr["headers"])
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Application not found"
+
+
+def test_delete_without_token_returns_401(client, hr, migrated_engine):
+    """Step 2: DELETE without an auth token returns 401."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+
+    r = client.delete(f"/api/applications/{app['id']}")  # no headers
+
+    assert r.status_code == 401
+    # row untouched
+    assert (
+        client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).status_code
+        == 200
+    )
+
+
+def test_delete_refused_while_scoring_running_returns_409(client, hr, migrated_engine):
+    """Step 3: DELETE returns 409 when scoring_status is 'running'; row and events remain."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    _set_scoring(migrated_engine, app["id"], "running")
+
+    r = client.delete(f"/api/applications/{app['id']}", headers=hr["headers"])
+
+    assert r.status_code == 409
+    # row is still there
+    assert (
+        client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).status_code
+        == 200
+    )
+    # events are still there
+    with Session(migrated_engine) as session:
+        events = session.scalars(
+            select(StageEvent).where(StageEvent.application_id == app["id"])
+        ).all()
+        assert list(events) != []
+
+
+def test_delete_allowed_while_scoring_pending(client, hr, migrated_engine):
+    """Step 3: A pending row (not yet claimed) may be deleted; it returns 200 and the row is gone."""
+    app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
+    # scoring_status is already 'pending' from creation
+
+    r = client.delete(f"/api/applications/{app['id']}", headers=hr["headers"])
+
+    assert r.status_code == 200
+    with Session(migrated_engine) as session:
+        assert session.get(Application, app["id"]) is None
+
+
+def test_delete_with_for_update_blocks_until_lock_released(client, hr, migrated_engine):
+    """Step 3 (Lessons): DELETE must acquire a FOR UPDATE row lock.
+    A competing transaction holds the lock and writes scoring_status=running (uncommitted).
+    DELETE must block until the competitor commits; it then reads status=running and returns 409.
+    Without with_for_update=True, DELETE reads the stale pending status and returns 200 instead."""
+    candidate_id = _candidate(migrated_engine)
+    position_id = _position(client, hr)
+    app = _created(client, hr, candidate_id, position_id)
+    app_id = app["id"]
+    response: dict = {}
+
+    def do_delete():
+        response["r"] = client.delete(
+            f"/api/applications/{app_id}", headers=hr["headers"]
+        )
+
+    with Session(migrated_engine) as holder:
+        # Hold the row lock and set running (not committed yet)
+        app_row = holder.execute(
+            select(Application).where(Application.id == app_id).with_for_update()
+        ).scalar_one()
+        app_row.scoring_status = "running"
+
+        thread = threading.Thread(target=do_delete)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 15
+            # Poll from an AUTOCOMMIT connection (a regular transaction sees a snapshot)
+            with migrated_engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as probe:
+                while not probe.execute(
+                    text(
+                        "SELECT 1 FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' "
+                        "AND datname = current_database()"
+                    )
+                ).first():
+                    assert time.monotonic() < deadline, "DELETE never blocked on the row lock"
+                    if not thread.is_alive():
+                        break  # DELETE returned immediately (no lock acquired)
+                    time.sleep(0.02)
+        finally:
+            holder.commit()  # release lock and commit scoring_status=running
+            thread.join(timeout=15)
+
+    # DELETE acquired the lock, saw running status, and returned 409
+    assert response["r"].status_code == 409
+    # Row still present (409 means no deletion occurred)
+    with Session(migrated_engine) as session:
+        assert session.get(Application, app_id) is not None
+
+
+def test_pending_app_deleted_before_drain_is_not_claimed(migrated_engine, hr):
+    """Step 3: A pending row deleted before drain() is never claimed for scoring."""
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    position_id = _position_db(migrated_engine)
+
+    # Use a noop scoring client so the app stays pending after POST
+    def _get_db():
+        with Session(migrated_engine) as session:
+            yield session
+
+    noop_app = create_app()
+    noop_app.dependency_overrides[get_db] = _get_db
+    noop_app.dependency_overrides[_SCORING_JOB_DEP] = lambda: lambda: None
+    tc = TestClient(noop_app)
+
+    r = tc.post(
+        "/api/applications",
+        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        headers=hr["headers"],
+    )
+    assert r.status_code == 201
+    assert r.json()["scoring_status"] == "pending"
+    app_id = r.json()["id"]
+
+    # Delete the pending app
+    del_r = tc.delete(f"/api/applications/{app_id}", headers=hr["headers"])
+    assert del_r.status_code == 200  # FAILS in RED (endpoint not implemented → 405)
+
+    # Drain must find nothing to claim (the pending row was deleted)
+    fresh_client = FakeClient(GOOD_SCORES, GOOD_HIGHLIGHTS)
+    sf = sessionmaker(migrated_engine)
+    _drain(sf, client=fresh_client, storage=storage)
+    assert fresh_client.calls == [], "drain claimed a deleted pending application"
+
+
+def test_delete_then_readd_creates_fresh_application_with_full_scoring(
+    migrated_engine, hr
+):
+    """Step 4: Create, score, DELETE, then re-POST the same candidate+position.
+    Returns 201 with a NEW id, stage=new, scoring_status=pending, one new creation
+    stage_event.  After the scoring job runs the new row is scored from scratch."""
+    candidate_id, storage = _seed_candidate_with_cv(migrated_engine)
+    position_id = _position_db(migrated_engine)
+
+    # -- First application: create and score --
+    # TRIAGE_PASS prepended: create now calls triage, then scoring, then highlights.
+    fake_client_1 = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    tc1 = _scoring_tc(migrated_engine, fake_client_1, storage)
+    r1 = tc1.post(
+        "/api/applications",
+        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        headers=hr["headers"],
+    )
+    assert r1.status_code == 201
+    app1_id = r1.json()["id"]
+    # Scoring background task ran synchronously; row should be scored
+    got1 = tc1.get(f"/api/applications/{app1_id}", headers=hr["headers"])
+    assert got1.json()["stage"] == "scored"
+    assert got1.json()["scoring_status"] == "done"
+
+    # -- Delete the scored application --
+    del_r = tc1.delete(f"/api/applications/{app1_id}", headers=hr["headers"])
+    assert del_r.status_code == 200  # FAILS in RED (endpoint not implemented → 405)
+    assert del_r.json()["id"] == app1_id
+    assert tc1.get(f"/api/applications/{app1_id}", headers=hr["headers"]).status_code == 404
+
+    # -- Re-add: same candidate, same position --
+    fake_client_2 = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
+    tc2 = _scoring_tc(migrated_engine, fake_client_2, storage)
+    r2 = tc2.post(
+        "/api/applications",
+        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        headers=hr["headers"],
+    )
+    assert r2.status_code == 201, r2.text
+    app2 = r2.json()
+
+    # New id, fresh creation state
+    assert app2["id"] != app1_id
+    assert app2["stage"] == "new"
+    assert app2["scoring_status"] == "pending"
+
+    # Two stage_events: creation then scored (scoring background task ran during POST)
+    events = _events(migrated_engine, app2["id"])
+    assert len(events) == 2
+    assert events[0] == (None, "new", hr["id"], None)
+    assert events[1] == ("new", "scored", None, None)
+
+    # Scoring ran again (background task already fired during POST)
+    got2 = tc2.get(f"/api/applications/{app2['id']}", headers=hr["headers"])
+    assert got2.json()["scoring_status"] == "done"
+    assert got2.json()["stage"] == "scored"
+    # Fresh scores – nothing carried over from the first application
+    row2 = _reload_app(migrated_engine, app2["id"])
+    assert row2.score_hard == 72
+    assert row2.highlights is not None
+    assert len(fake_client_2.calls) == 3  # triage + scoring + highlights

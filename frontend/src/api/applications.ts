@@ -98,3 +98,6 @@ export const moveStage = (id: number, to_stage: Stage, reason?: string) =>
     method: "POST",
     body: reason === undefined ? { to_stage } : { to_stage, reason },
   });
+
+export const removeApplication = (id: number) =>
+  request<Application>(`/api/applications/${id}`, { method: "DELETE" });

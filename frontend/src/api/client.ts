@@ -55,6 +55,6 @@ export async function request<T>(path: string, options?: RequestOptions): Promis
   return (await (await send(path, options)).json()) as T;
 }
 
-export async function requestBlob(path: string): Promise<Blob> {
-  return (await send(path)).blob();
+export async function requestBlob(path: string, options?: RequestOptions): Promise<Blob> {
+  return (await send(path, options)).blob();
 }
