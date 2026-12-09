@@ -40,3 +40,7 @@ Rules learned from past reviews. Appended by `/dev-team` with the owner's approv
 - Test fakes for LangChain replies must include plain-string content (a str, and str parts in lists), not only object or dict blocks, or parsing bugs on real replies go unseen.
 - Judge scope and size against the branch's real base (`origin/main`) when local `main` is stale. `merge-base HEAD main` counts files that are already merged.
 - After `TestClient.post()` returns, the database already includes whatever the background task committed during that call. A query at that point cannot still show the pre-scoring row.
+- When a matching rule is removed, re-point or delete every test that still sets up the old trigger. Otherwise the test passes through the "nothing matched" path and no longer covers what its name claims.
+- A test that a path does not call drain must enter that path, and it must leave a pending row that drain would change. An early return on an empty queue hides the bug.
+- Scope and quality checks diff against local `main`. When that ref is behind `origin/main`, judge the change against the branch parent, and run mutation only on the files this task changed.
+- Vendored quality-tool environments need `tree-sitter-language-pack==1.29.0`. The mutator environment has no pytest, so mutation has to call the project interpreter by an absolute path.
