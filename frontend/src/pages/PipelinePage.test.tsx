@@ -112,7 +112,8 @@ describe("pipeline board", () => {
 
     await userEvent.selectOptions(await screen.findByLabelText("Move Ada Lovelace"), "Hired");
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot move from new to hired");
+    // Step 3: the alert uses column labels (STAGE_LABELS), not the raw API token string.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot move from New to Hired");
     expect(within(column("New")).getByText("Ada Lovelace")).toBeInTheDocument();
     expect(column("Hired")).not.toHaveTextContent("Ada Lovelace");
     expect(moves).toEqual([{ to_stage: "hired" }]);
@@ -201,6 +202,34 @@ describe("needs_review stage", () => {
     // RED failure: 'Needs review' column does not exist (needs_review not in STAGES / STAGE_LABELS).
     const needsReviewCol = await screen.findByRole("region", { name: "Needs review" });
     expect(await within(needsReviewCol).findByText("Ada Lovelace")).toBeInTheDocument();
+  });
+
+  it("shows human stage labels in the blocked-move alert for a needs_review card", async () => {
+    // Step 3: the API returns the raw token string; the page must show the column label string.
+    stubRoutes({
+      ...baseRoutes([application({ id: 3, candidate_id: 1, stage: "needs_review" })]),
+      "POST /api/applications/3/stage": () => ({
+        status: 422,
+        body: { detail: "Cannot move from needs_review to interview" },
+      }),
+    });
+    renderAppAt("/positions/3/pipeline");
+
+    // needs_review moves require a reason (Board.tsx chooses pending path).
+    await userEvent.selectOptions(
+      await screen.findByLabelText("Move Ada Lovelace"),
+      "Interview",
+    );
+    await userEvent.type(screen.getByLabelText("Reason"), "phone screen passed");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+
+    const alert = await screen.findByRole("alert");
+    // Human labels must appear, raw token must not.
+    expect(alert).toHaveTextContent("Cannot move from Needs review to Interview");
+    expect(alert).not.toHaveTextContent("needs_review");
+    // Card reverts to its original column.
+    expect(within(column("Needs review")).getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(column("Interview")).not.toHaveTextContent("Ada Lovelace");
   });
 
   it("asks for a reason before moving a needs_review card to new, and sends it", async () => {

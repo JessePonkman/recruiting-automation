@@ -43,7 +43,7 @@ export function ApplicationDetailPage() {
         <h2>CV</h2>
         <CvViewer candidateId={candidate.id} />
       </section>
-      <TriageSection triage={application.triage} />
+      <TriageSection triage={application.triage} stage={application.stage} />
       <PassFailSection application={application} config={position.scoring_config} />
       <ScoresSection application={application} />
       <HighlightsSection applicationId={application.id} stage={application.stage} stored={application.highlights} />
