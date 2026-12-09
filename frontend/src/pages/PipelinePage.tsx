@@ -4,7 +4,7 @@ import { moveStage, removeApplication, type Application, type Stage } from "../a
 import { ApiError } from "../api/client";
 import { getPosition, type Position } from "../api/positions";
 import { AddCandidateDialog } from "../pipeline/AddCandidateDialog";
-import { Board } from "../pipeline/Board";
+import { Board, STAGE_LABELS } from "../pipeline/Board";
 import { useApplications, useCandidateNames } from "../pipeline/useApplications";
 
 export function PipelinePage() {
@@ -29,7 +29,15 @@ export function PipelinePage() {
       patch(await moveStage(application.id, to, reason));
     } catch (err) {
       patch({ stage: application.stage });
-      setError(err instanceof ApiError && typeof err.detail === "string" ? err.detail : "Could not move the candidate");
+      if (err instanceof ApiError && typeof err.detail === "string") {
+        if (err.status === 422) {
+          setError(`Cannot move from ${STAGE_LABELS[application.stage]} to ${STAGE_LABELS[to]}`);
+        } else {
+          setError(err.detail);
+        }
+      } else {
+        setError("Could not move the candidate");
+      }
     }
   }
 

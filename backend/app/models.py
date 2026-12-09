@@ -22,6 +22,7 @@ POSITION_STATUSES = ("open", "closed")
 APPLICATION_SOURCES = ("linkedin", "job_posting", "email", "manual", "referral")
 STAGES = (
     "new",
+    "needs_review",
     "scored",
     "below_threshold",
     "shortlisted",
@@ -103,6 +104,7 @@ class Application(Base):
     weighted_score: Mapped[float | None] = mapped_column(Float)
     passed: Mapped[bool | None] = mapped_column(Boolean)
     highlights: Mapped[dict | None] = mapped_column(JSONB)
+    triage: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

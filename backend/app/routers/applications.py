@@ -66,6 +66,10 @@ class StageIn(BaseModel):
 def _allowed(current: str, to_stage: str, reason: str | None) -> bool:
     if to_stage == "rejected":
         return current != "rejected"
+    if current == "needs_review" and to_stage == "new":
+        return bool(reason)
+    if current == "needs_review":
+        return False
     if current == "below_threshold" and to_stage == "shortlisted":
         return bool(reason)
     return FORWARD.get(current) == to_stage
@@ -90,6 +94,7 @@ DETAIL_FIELDS = (
     "weighted_score",
     "passed",
     "highlights",
+    "triage",
 )
 
 
@@ -225,8 +230,10 @@ def rescore_application(
 def move_stage(
     application_id: int,
     body: StageIn,
+    background_tasks: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
+    job: Annotated[Callable[[], None], Depends(get_scoring_job)],
 ):
     application = db.get(Application, application_id, with_for_update=True)
     if application is None:
@@ -236,18 +243,25 @@ def move_stage(
             status_code=422,
             detail=f"Cannot move from {application.stage} to {body.to_stage}",
         )
+    from_stage = application.stage
     reason = body.reason or None
     db.add(
         StageEvent(
             application_id=application.id,
-            from_stage=application.stage,
+            from_stage=from_stage,
             to_stage=body.to_stage,
             by_user_id=user.id,
             reason=reason,
         )
     )
     application.stage = body.to_stage
-    db.commit()
+    if body.to_stage == "new":
+        application.scoring_status = "pending"
+        application.scoring_error = None
+        db.commit()
+        background_tasks.add_task(job)
+    else:
+        db.commit()
     return _view(application)
 
 
