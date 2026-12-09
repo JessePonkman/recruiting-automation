@@ -1,9 +1,9 @@
 """Worker: turn CVs sent to an HR inbox into candidates, via the same store_cv path as the upload endpoints.
 
-The subject line drives position matching: for every open position whose title appears as
-whole words (case-insensitive, whitespace-collapsed) in the email subject, one application
-is opened with source=email and scored with worker.drain.  A subject that matches no open
-position keeps the candidate-only behaviour.
+The subject line drives position matching: for every open position whose title equals
+the subject (case-insensitive, whitespace-collapsed), one application is opened with
+source=email and scored with worker.drain.  A subject that matches no open position
+keeps the candidate-only behaviour.
 
 Run: python -m app.email_ingest [--once] [--every SECONDS]
 """
@@ -121,20 +121,17 @@ def _normalize(text: str) -> str:
 
 
 def _match_positions(db: Session, subject: str | None) -> list[Position]:
-    """Return every Position whose title appears as whole words in the subject."""
+    """Return every Position whose title equals the subject, ignoring case and extra whitespace."""
     if not subject:
         return []
     normalized_subject = _normalize(subject)
     if not normalized_subject:
         return []
-    positions = list(db.scalars(select(Position)))
-    matched = []
-    for position in positions:
-        normalized_title = _normalize(position.title)
-        pattern = r"(?<!\w)" + re.escape(normalized_title) + r"(?!\w)"
-        if re.search(pattern, normalized_subject):
-            matched.append(position)
-    return matched
+    return [
+        position
+        for position in db.scalars(select(Position))
+        if _normalize(position.title) == normalized_subject
+    ]
 
 
 def _stored_candidate_ids(db: Session, storage, message, item: MailItem) -> list[int]:

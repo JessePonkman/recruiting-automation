@@ -47,7 +47,7 @@ describe("layout and navigation", () => {
     expect(screen.getByRole("heading", { name: "Candidates" })).toBeInTheDocument();
 
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link")).toHaveLength(2);
+    expect(within(nav).getAllByRole("link")).toHaveLength(3);
     expect(within(nav).queryByRole("link", { name: "Recruiting" })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("link", { name: "Recruiting" }));
