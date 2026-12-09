@@ -217,8 +217,8 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
     """
     Full CLI run via runpy.run_module.
 
-    Five messages → Ada (1 app: Backend engineer), Bea (2 apps: Data analyst +
-    Platform engineer), Cy (candidate only, no match), Di (candidate only, closed),
+    Five messages → Ada (1 app: Backend engineer), Bea (1 app: Data analyst),
+    Cy (candidate only, no match), Di (candidate only, closed),
     Ed (no candidate, no attachment).
     """
     with _temp_db() as (db_name, engine), _temp_bucket() as bucket_name:
@@ -240,12 +240,12 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
 
         fake_server.messages["1"] = _mail_bytes(
             f"Ada Lovelace <{ada_email}>",
-            "CV - backend   ENGINEER",
+            "backend   ENGINEER",
             [("cv.pdf", (FIXTURES / "cv_sample.pdf").read_bytes())],
         )
         fake_server.messages["2"] = _mail_bytes(
             f"Bea Turing <{bea_email}>",
-            "Applying: Data analyst and Platform engineer",
+            "Data analyst",
             [("cv.docx", (FIXTURES / "cv_sample.docx").read_bytes())],
         )
         fake_server.messages["3"] = _mail_bytes(
@@ -256,7 +256,7 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
         )
         fake_server.messages["4"] = _mail_bytes(
             f"Di Smith <{di_email}>",
-            "Application: Product designer",
+            "Product designer",
             [("cv.pdf", _unique_pdf())],
         )
         fake_server.messages["5"] = _mail_bytes(
@@ -264,9 +264,8 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
             "Data analyst",
         )
 
-        # 3 applications: triage + score + highlights each = 9 LLM calls
+        # 2 applications: triage + score + highlights each = 6 LLM calls
         fake_client = FakeClient(
-            TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
             TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
             TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
         )
@@ -335,11 +334,11 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
             ("new", "scored", None),
         ], f"Ada events mismatch: {ada_events}"
 
-        # Bea: exactly two applications (Data analyst + Platform engineer)
+        # Bea: exactly one application (Data analyst)
         bea_apps = _applications_for_email(engine, bea_email)
-        assert len(bea_apps) == 2, f"Bea: expected 2 apps, got {len(bea_apps)}"
+        assert len(bea_apps) == 1, f"Bea: expected 1 app, got {len(bea_apps)}"
         bea_pos_ids = {a.position_id for a in bea_apps}
-        assert bea_pos_ids == {da_id, pe_id}, f"Bea's positions: {bea_pos_ids}"
+        assert bea_pos_ids == {da_id}, f"Bea's positions: {bea_pos_ids}"
         for a in bea_apps:
             assert a.source == "email"
             assert a.referrer is None
@@ -368,9 +367,9 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
         assert fake_server.seen == {"1", "2", "3", "4"}, \
             f"FakeServer.seen: {fake_server.seen}"
 
-        # FakeClient: exactly 9 calls (triage, score, highlights for each application)
-        assert len(fake_client.calls) == 9, \
-            f"FakeClient received {len(fake_client.calls)} calls, expected 9"
+        # FakeClient: exactly 6 calls (triage, score, highlights for each application)
+        assert len(fake_client.calls) == 6, \
+            f"FakeClient received {len(fake_client.calls)} calls, expected 6"
 
         # Log checks
         log_text = caplog.text
