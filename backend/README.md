@@ -22,3 +22,5 @@ includes them automatically (a module without `router` makes startup fail).
 - Claude: `LLM_MODEL=anthropic:claude-sonnet-5-5` plus `ANTHROPIC_API_KEY`.
 - Free-tier limits are low. Rows that fail on a rate limit are marked `failed`; re-queue them with the rescore endpoint. Run a single worker.
 - Adding a provider: one `CHAT_MODELS` entry in `app/llm.py`, its key setting in `app/config.py`, and its package.
+
+Banner images are separate from `LLM_MODEL`. `generate_image` posts to Cloudflare Workers AI (`BANNER_MODEL`, default `@cf/black-forest-labs/flux-2-klein-4b`) using `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Output is a 1232×1744 PNG (portrait A4; this model requires each side to be a multiple of 16). At most four reference images, each scaled below 512px before upload.

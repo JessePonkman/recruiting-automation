@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
-import { moveStage, type Application, type Stage } from "../api/applications";
+import { moveStage, removeApplication, type Application, type Stage } from "../api/applications";
 import { ApiError } from "../api/client";
 import { getPosition, type Position } from "../api/positions";
 import { AddCandidateDialog } from "../pipeline/AddCandidateDialog";
@@ -41,6 +41,17 @@ export function PipelinePage() {
     }
   }
 
+  async function remove(application: Application) {
+    if (!window.confirm(`Remove this candidate from the position?`)) return;
+    setError(null);
+    try {
+      await removeApplication(application.id);
+      setApplications((list) => list?.filter((a) => a.id !== application.id) ?? list);
+    } catch (err) {
+      setError(err instanceof ApiError && typeof err.detail === "string" ? err.detail : "Could not remove the candidate");
+    }
+  }
+
   return (
     <>
       <h1>{position ? `${position.title} pipeline` : "Pipeline"}</h1>
@@ -60,7 +71,7 @@ export function PipelinePage() {
           onClose={() => setAdding(false)}
         />
       )}
-      {applications && <Board applications={applications} names={names} onMove={move} />}
+      {applications && <Board applications={applications} names={names} onMove={move} onRemove={remove} />}
     </>
   );
 }
