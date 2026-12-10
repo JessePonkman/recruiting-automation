@@ -36,6 +36,9 @@ export type CandidateInput = Pick<Candidate, "full_name" | "phone"> & {
 export const updateCandidate = (id: number, body: CandidateInput) =>
   request<Candidate>(`/api/candidates/${id}`, { method: "PUT", body });
 
+export const deleteCandidate = (id: number) =>
+  request<Candidate>(`/api/candidates/${id}`, { method: "DELETE" });
+
 export const fetchCv =(id: number) => requestBlob(`/api/candidates/${id}/cv`);
 
 export async function uploadCvs(files: File[]): Promise<UploadResult[]> {

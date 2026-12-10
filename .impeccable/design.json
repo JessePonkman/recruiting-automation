@@ -1,0 +1,511 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T23:10:01.401Z",
+  "title": "Design System: Recruiting",
+  "extensions": {
+    "colorMeta": {
+      "bay": {
+        "role": "primary",
+        "displayName": "Bay",
+        "canonical": "#1b3a34",
+        "tonalRamp": [
+          "oklch(16% 0.015 179.7)",
+          "oklch(28% 0.024 179.7)",
+          "oklch(40% 0.032 179.7)",
+          "oklch(52% 0.039 179.7)",
+          "oklch(64% 0.036 179.7)",
+          "oklch(76% 0.028 179.7)",
+          "oklch(86% 0.019 179.7)",
+          "oklch(95% 0.009 179.7)"
+        ]
+      },
+      "bay-deep": {
+        "role": "primary",
+        "displayName": "Bay deep",
+        "canonical": "#142e29",
+        "tonalRamp": [
+          "oklch(16% 0.013 179.7)",
+          "oklch(28% 0.021 179.7)",
+          "oklch(40% 0.028 179.7)",
+          "oklch(52% 0.034 179.7)",
+          "oklch(64% 0.031 179.7)",
+          "oklch(76% 0.024 179.7)",
+          "oklch(86% 0.016 179.7)",
+          "oklch(95% 0.007 179.7)"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Ground",
+        "canonical": "#e4efe6",
+        "tonalRamp": [
+          "oklch(16% 0.007 151.1)",
+          "oklch(28% 0.01 151.1)",
+          "oklch(40% 0.014 151.1)",
+          "oklch(52% 0.017 151.1)",
+          "oklch(64% 0.015 151.1)",
+          "oklch(76% 0.012 151.1)",
+          "oklch(86% 0.008 151.1)",
+          "oklch(95% 0.004 151.1)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f7fbf6",
+        "tonalRamp": [
+          "oklch(16% 0.003 139.4)",
+          "oklch(28% 0.005 139.4)",
+          "oklch(40% 0.006 139.4)",
+          "oklch(52% 0.008 139.4)",
+          "oklch(64% 0.007 139.4)",
+          "oklch(76% 0.006 139.4)",
+          "oklch(86% 0.004 139.4)",
+          "oklch(95% 0.002 139.4)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#14211c",
+        "tonalRamp": [
+          "oklch(16% 0.008 168.6)",
+          "oklch(28% 0.013 168.6)",
+          "oklch(40% 0.017 168.6)",
+          "oklch(52% 0.021 168.6)",
+          "oklch(64% 0.019 168.6)",
+          "oklch(76% 0.015 168.6)",
+          "oklch(86% 0.01 168.6)",
+          "oklch(95% 0.005 168.6)"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft ink",
+        "canonical": "#2c463c",
+        "tonalRamp": [
+          "oklch(16% 0.015 168.2)",
+          "oklch(28% 0.023 168.2)",
+          "oklch(40% 0.03 168.2)",
+          "oklch(52% 0.036 168.2)",
+          "oklch(64% 0.033 168.2)",
+          "oklch(76% 0.026 168.2)",
+          "oklch(86% 0.017 168.2)",
+          "oklch(95% 0.008 168.2)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "#c5d6cb",
+        "tonalRamp": [
+          "oklch(16% 0.009 157.5)",
+          "oklch(28% 0.015 157.5)",
+          "oklch(40% 0.019 157.5)",
+          "oklch(52% 0.024 157.5)",
+          "oklch(64% 0.022 157.5)",
+          "oklch(76% 0.017 157.5)",
+          "oklch(86% 0.011 157.5)",
+          "oklch(95% 0.005 157.5)"
+        ]
+      },
+      "stage-new": {
+        "role": "secondary",
+        "displayName": "New",
+        "canonical": "#3d5c52",
+        "tonalRamp": [
+          "oklch(16% 0.016 172.3)",
+          "oklch(28% 0.025 172.3)",
+          "oklch(40% 0.033 172.3)",
+          "oklch(52% 0.04 172.3)",
+          "oklch(64% 0.037 172.3)",
+          "oklch(76% 0.029 172.3)",
+          "oklch(86% 0.019 172.3)",
+          "oklch(95% 0.009 172.3)"
+        ]
+      },
+      "stage-scored": {
+        "role": "secondary",
+        "displayName": "Scored",
+        "canonical": "#1f7a4d",
+        "tonalRamp": [
+          "oklch(16% 0.044 156.8)",
+          "oklch(28% 0.068 156.8)",
+          "oklch(40% 0.09 156.8)",
+          "oklch(52% 0.11 156.8)",
+          "oklch(64% 0.101 156.8)",
+          "oklch(76% 0.079 156.8)",
+          "oklch(86% 0.053 156.8)",
+          "oklch(95% 0.024 156.8)"
+        ]
+      },
+      "stage-below": {
+        "role": "secondary",
+        "displayName": "Below threshold",
+        "canonical": "#e0a106",
+        "tonalRamp": [
+          "oklch(16% 0.062 80.2)",
+          "oklch(28% 0.096 80.2)",
+          "oklch(40% 0.126 80.2)",
+          "oklch(52% 0.154 80.2)",
+          "oklch(64% 0.142 80.2)",
+          "oklch(76% 0.111 80.2)",
+          "oklch(86% 0.074 80.2)",
+          "oklch(95% 0.034 80.2)"
+        ]
+      },
+      "stage-shortlisted": {
+        "role": "secondary",
+        "displayName": "Shortlisted",
+        "canonical": "#1d4e89",
+        "tonalRamp": [
+          "oklch(16% 0.044 255.1)",
+          "oklch(28% 0.069 255.1)",
+          "oklch(40% 0.091 255.1)",
+          "oklch(52% 0.111 255.1)",
+          "oklch(64% 0.102 255.1)",
+          "oklch(76% 0.08 255.1)",
+          "oklch(86% 0.053 255.1)",
+          "oklch(95% 0.024 255.1)"
+        ]
+      },
+      "stage-interview": {
+        "role": "secondary",
+        "displayName": "Interview",
+        "canonical": "#0f6e6a",
+        "tonalRamp": [
+          "oklch(16% 0.032 190.3)",
+          "oklch(28% 0.05 190.3)",
+          "oklch(40% 0.066 190.3)",
+          "oklch(52% 0.08 190.3)",
+          "oklch(64% 0.074 190.3)",
+          "oklch(76% 0.058 190.3)",
+          "oklch(86% 0.039 190.3)",
+          "oklch(95% 0.018 190.3)"
+        ]
+      },
+      "stage-offer": {
+        "role": "secondary",
+        "displayName": "Offer",
+        "canonical": "#6e4b16",
+        "tonalRamp": [
+          "oklch(16% 0.033 73.3)",
+          "oklch(28% 0.051 73.3)",
+          "oklch(40% 0.067 73.3)",
+          "oklch(52% 0.082 73.3)",
+          "oklch(64% 0.075 73.3)",
+          "oklch(76% 0.059 73.3)",
+          "oklch(86% 0.039 73.3)",
+          "oklch(95% 0.018 73.3)"
+        ]
+      },
+      "stage-hired": {
+        "role": "secondary",
+        "displayName": "Hired",
+        "canonical": "#145c38",
+        "tonalRamp": [
+          "oklch(16% 0.037 156.4)",
+          "oklch(28% 0.057 156.4)",
+          "oklch(40% 0.075 156.4)",
+          "oklch(52% 0.092 156.4)",
+          "oklch(64% 0.084 156.4)",
+          "oklch(76% 0.066 156.4)",
+          "oklch(86% 0.044 156.4)",
+          "oklch(95% 0.02 156.4)"
+        ]
+      },
+      "stage-rejected": {
+        "role": "secondary",
+        "displayName": "Rejected",
+        "canonical": "#a33b32",
+        "tonalRamp": [
+          "oklch(16% 0.056 28.1)",
+          "oklch(28% 0.087 28.1)",
+          "oklch(40% 0.114 28.1)",
+          "oklch(52% 0.14 28.1)",
+          "oklch(64% 0.128 28.1)",
+          "oklch(76% 0.1 28.1)",
+          "oklch(86% 0.067 28.1)",
+          "oklch(95% 0.031 28.1)"
+        ]
+      },
+      "ring-hard": {
+        "role": "tertiary",
+        "displayName": "Hard",
+        "canonical": "#1f7a4d",
+        "tonalRamp": [
+          "oklch(16% 0.044 156.8)",
+          "oklch(28% 0.068 156.8)",
+          "oklch(40% 0.09 156.8)",
+          "oklch(52% 0.11 156.8)",
+          "oklch(64% 0.101 156.8)",
+          "oklch(76% 0.079 156.8)",
+          "oklch(86% 0.053 156.8)",
+          "oklch(95% 0.024 156.8)"
+        ]
+      },
+      "ring-soft": {
+        "role": "tertiary",
+        "displayName": "Soft",
+        "canonical": "#1d4e89",
+        "tonalRamp": [
+          "oklch(16% 0.044 255.1)",
+          "oklch(28% 0.069 255.1)",
+          "oklch(40% 0.091 255.1)",
+          "oklch(52% 0.111 255.1)",
+          "oklch(64% 0.102 255.1)",
+          "oklch(76% 0.08 255.1)",
+          "oklch(86% 0.053 255.1)",
+          "oklch(95% 0.024 255.1)"
+        ]
+      },
+      "ring-cultural": {
+        "role": "tertiary",
+        "displayName": "Cultural",
+        "canonical": "#8a5a08",
+        "tonalRamp": [
+          "oklch(16% 0.042 72.3)",
+          "oklch(28% 0.066 72.3)",
+          "oklch(40% 0.087 72.3)",
+          "oklch(52% 0.106 72.3)",
+          "oklch(64% 0.097 72.3)",
+          "oklch(76% 0.076 72.3)",
+          "oklch(86% 0.051 72.3)",
+          "oklch(95% 0.023 72.3)"
+        ]
+      },
+      "cobalt": {
+        "role": "tertiary",
+        "displayName": "Cobalt",
+        "canonical": "#1d4e89",
+        "tonalRamp": [
+          "oklch(16% 0.044 255.1)",
+          "oklch(28% 0.069 255.1)",
+          "oklch(40% 0.091 255.1)",
+          "oklch(52% 0.111 255.1)",
+          "oklch(64% 0.102 255.1)",
+          "oklch(76% 0.08 255.1)",
+          "oklch(86% 0.053 255.1)",
+          "oklch(95% 0.024 255.1)"
+        ]
+      },
+      "focus": {
+        "role": "tertiary",
+        "displayName": "Focus",
+        "canonical": "#1d4e89",
+        "tonalRamp": [
+          "oklch(16% 0.044 255.1)",
+          "oklch(28% 0.069 255.1)",
+          "oklch(40% 0.091 255.1)",
+          "oklch(52% 0.111 255.1)",
+          "oklch(64% 0.102 255.1)",
+          "oklch(76% 0.08 255.1)",
+          "oklch(86% 0.053 255.1)",
+          "oklch(95% 0.024 255.1)"
+        ]
+      },
+      "alert-ink": {
+        "role": "tertiary",
+        "displayName": "Alert ink",
+        "canonical": "#7a241e",
+        "tonalRamp": [
+          "oklch(16% 0.048 27.9)",
+          "oklch(28% 0.075 27.9)",
+          "oklch(40% 0.099 27.9)",
+          "oklch(52% 0.121 27.9)",
+          "oklch(64% 0.111 27.9)",
+          "oklch(76% 0.087 27.9)",
+          "oklch(86% 0.058 27.9)",
+          "oklch(95% 0.027 27.9)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles and the candidate name."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section titles and pipeline column heads."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The Passed or Below threshold heading."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Reading text, form labels, and nav links. Tabular figures."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Wordmark, meta line, table heads, legends, status marks, and ring captions."
+      }
+    },
+    "shadows": [
+      {
+        "name": "nav-active",
+        "value": "inset 0 -3px 0 var(--paper)",
+        "purpose": "The active navigation link. It is the only box-shadow in the system."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ring-draw",
+        "value": "700ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Each score ring draws once from empty to its value, 700ms, cubic-bezier(0.16, 1, 0.3, 1). prefers-reduced-motion shows the finished ring. Nothing else animates."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "860px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Header",
+      "kind": "nav",
+      "refersTo": "header",
+      "description": "Bay bar with the Recruiting wordmark, Positions and Candidates, and Log out.",
+      "html": "<header class=\"ds-header\">\n  <a class=\"ds-header-brand\" href=\"#\">Recruiting</a>\n  <nav class=\"ds-header-nav\" aria-label=\"Main\">\n    <a class=\"ds-header-link ds-header-active\" href=\"#\">Positions</a>\n    <a class=\"ds-header-link\" href=\"#\">Candidates</a>\n  </nav>\n  <button class=\"ds-header-logout\" type=\"button\">Log out</button>\n</header>",
+      "css": ".ds-header {\n  display: flex;\n  align-items: center;\n  gap: 1.5rem;\n  min-height: 4.5rem;\n  padding: 0 1.5rem;\n  background: var(--bay);\n  color: var(--paper);\n  font-family: Barlow, sans-serif;\n  font-weight: 500;\n}\n.ds-header-brand {\n  font-family: \"Barlow Condensed\", sans-serif;\n  font-size: 1.7rem;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--paper);\n  text-decoration: none;\n}\n.ds-header-nav { display: flex; gap: 1.4rem; }\n.ds-header-link {\n  color: var(--paper);\n  text-decoration: none;\n  font-size: 1.15rem;\n}\n.ds-header-active { box-shadow: inset 0 -3px 0 var(--paper); }\n.ds-header-link:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }\n.ds-header-logout {\n  margin-left: auto;\n  background: transparent;\n  color: var(--paper);\n  border: 2px solid var(--paper);\n  padding: 0.45rem 0.85rem;\n  font-family: inherit;\n  font-weight: 600;\n  cursor: pointer;\n}\n.ds-header-logout:hover { background: var(--paper); color: var(--bay); }\n.ds-header-logout:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }\n@media (max-width: 860px) {\n  .ds-header {\n    display: grid;\n    grid-template-columns: minmax(0, 1fr) auto;\n    grid-template-areas: \"brand logout\" \"nav nav\";\n    column-gap: 1rem;\n    row-gap: 0.45rem;\n    padding: 0.8rem 1rem;\n  }\n  .ds-header-brand { grid-area: brand; }\n  .ds-header-nav { grid-area: nav; }\n  .ds-header-logout { grid-area: logout; margin-left: 0; justify-self: end; }\n}"
+    },
+    {
+      "name": "Stage rail",
+      "kind": "custom",
+      "description": "Full-height solid stage ink. 0.9rem on a strip or table row; 1.15rem on the case.",
+      "html": "<article class=\"ds-rail-strip\" style=\"--stage: #1f7a4d\">\n  <span class=\"ds-rail-bar\" aria-hidden=\"true\"></span>\n  <div class=\"ds-rail-body\">\n    <strong>Ada Lovelace</strong>\n    <span>referral</span>\n  </div>\n</article>",
+      "css": ".ds-rail-strip {\n  display: grid;\n  grid-template-columns: 0.9rem 1fr;\n  background: var(--paper);\n  border: 2px solid var(--line);\n  color: var(--ink);\n  font-family: Barlow, sans-serif;\n  font-weight: 500;\n  max-width: 16rem;\n}\n.ds-rail-bar { background: var(--stage, var(--bay)); min-height: 100%; }\n.ds-rail-body {\n  padding: 0.7rem 0.75rem 0.8rem;\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n}"
+    },
+    {
+      "name": "Score ring",
+      "kind": "custom",
+      "description": "Inline SVG ring. The arc draws once; reduced motion shows the finished ring.",
+      "html": "<figure class=\"ds-ring\" style=\"--c: 289.02652413026095; --offset: 52.024774343446985\">\n  <svg viewBox=\"0 0 120 120\" role=\"img\" aria-label=\"Hard 82\">\n    <circle class=\"ds-ring-track\" cx=\"60\" cy=\"60\" r=\"46\"></circle>\n    <circle class=\"ds-ring-arc\" cx=\"60\" cy=\"60\" r=\"46\" transform=\"rotate(-90 60 60)\"></circle>\n    <text x=\"60\" y=\"68\" text-anchor=\"middle\">82</text>\n  </svg>\n  <figcaption>Hard</figcaption>\n</figure>",
+      "css": ".ds-ring { margin: 0; width: 8.5rem; font-family: Barlow, sans-serif; }\n.ds-ring svg { width: 100%; height: auto; display: block; }\n.ds-ring-track, .ds-ring-arc { fill: none; stroke-width: 12; }\n.ds-ring-track { stroke: var(--line); }\n.ds-ring-arc {\n  stroke: var(--hard);\n  stroke-dasharray: var(--c);\n  stroke-dashoffset: var(--offset);\n  animation: ring-draw 700ms cubic-bezier(0.16, 1, 0.3, 1);\n}\n.ds-ring text {\n  font-family: Barlow, sans-serif;\n  font-size: 32px;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n  fill: var(--ink);\n}\n.ds-ring figcaption {\n  font-family: \"Barlow Condensed\", sans-serif;\n  font-weight: 600;\n  letter-spacing: 0.08em;\n  text-align: center;\n  margin-top: 0.25rem;\n  color: var(--ink);\n}\n@keyframes ring-draw { from { stroke-dashoffset: var(--c); } }\n@media (prefers-reduced-motion: reduce) {\n  .ds-ring-arc { animation: none; }\n}"
+    },
+    {
+      "name": "Pipeline column",
+      "kind": "card",
+      "description": "A 12.5rem stage column. The head is the stage ink; strips carry the rail.",
+      "html": "<section class=\"ds-column\" style=\"--stage: #0f6e6a; --on-stage: #f7fbf6\" aria-label=\"Interview\">\n  <h2 class=\"ds-column-title\">Interview</h2>\n  <article class=\"ds-column-strip\">\n    <span class=\"ds-column-rail\" aria-hidden=\"true\"></span>\n    <div class=\"ds-column-body\">\n      <strong>Ada Lovelace</strong>\n      <span>referral</span>\n      <span class=\"ds-column-mark\">done</span>\n    </div>\n  </article>\n</section>",
+      "css": ".ds-column {\n  flex: 0 0 12.5rem;\n  width: 12.5rem;\n  min-height: 8rem;\n  font-family: Barlow, sans-serif;\n  font-weight: 500;\n  color: var(--ink);\n}\n.ds-column-title {\n  margin: 0;\n  padding: 0.55rem 0.7rem;\n  background: var(--stage);\n  color: var(--on-stage);\n  font-family: \"Barlow Condensed\", sans-serif;\n  font-size: 1.45rem;\n  font-weight: 600;\n  letter-spacing: 0.04em;\n  line-height: 1.45;\n}\n.ds-column-strip {\n  display: grid;\n  grid-template-columns: 0.9rem 1fr;\n  background: var(--paper);\n  margin-top: 0.55rem;\n  border: 2px solid var(--line);\n}\n.ds-column-rail { background: var(--stage, var(--bay)); min-height: 100%; }\n.ds-column-body {\n  padding: 0.7rem 0.75rem 0.8rem;\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n}\n.ds-column-mark {\n  display: inline-block;\n  align-self: flex-start;\n  padding: 0.1rem 0.4rem;\n  font-family: \"Barlow Condensed\", sans-serif;\n  font-weight: 600;\n  letter-spacing: 0.06em;\n  background: var(--scored, #1f7a4d);\n  color: var(--paper);\n}\n@media (max-width: 860px) {\n  .ds-column { flex-basis: auto; width: 100%; }\n}"
+    },
+    {
+      "name": "Status mark",
+      "kind": "chip",
+      "refersTo": "mark",
+      "description": "Scoring status as a solid mark: pending, running, done, failed.",
+      "html": "<p class=\"ds-marks\">\n  <span class=\"ds-mark ds-mark-pending\">pending</span>\n  <span class=\"ds-mark ds-mark-running\">running</span>\n  <span class=\"ds-mark ds-mark-done\">done</span>\n  <span class=\"ds-mark ds-mark-failed\">failed</span>\n</p>",
+      "css": ".ds-marks { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0; font-family: Barlow, sans-serif; }\n.ds-mark {\n  display: inline-block;\n  padding: 0.1rem 0.4rem;\n  font-family: \"Barlow Condensed\", sans-serif;\n  font-weight: 600;\n  letter-spacing: 0.06em;\n  background: var(--bay);\n  color: var(--paper);\n}\n.ds-mark-pending { background: var(--below, #e0a106); color: var(--ink); }\n.ds-mark-running { background: var(--soft, #1d4e89); color: var(--paper); }\n.ds-mark-done { background: var(--scored, #1f7a4d); color: var(--paper); }\n.ds-mark-failed { background: #a33b32; color: var(--paper); }"
+    },
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Bay fill and paper text. Hover fills bay deep. Disabled drops to 0.45 opacity.",
+      "html": "<button class=\"ds-btn\" type=\"button\">Add candidate</button>",
+      "css": ".ds-btn {\n  background: var(--bay);\n  color: var(--paper);\n  border: 2px solid var(--bay);\n  padding: 0.45rem 0.85rem;\n  font-family: Barlow, sans-serif;\n  font-weight: 600;\n  cursor: pointer;\n}\n.ds-btn:hover { background: var(--bay-deep); }\n.ds-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }\n.ds-btn:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Quiet button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Form button with a transparent fill, bay text, and a bay border.",
+      "html": "<button class=\"ds-btn-quiet\" type=\"button\">Cancel</button>",
+      "css": ".ds-btn-quiet {\n  background: transparent;\n  color: var(--bay);\n  border: 2px solid var(--bay);\n  padding: 0.45rem 0.85rem;\n  font-family: Barlow, sans-serif;\n  font-weight: 600;\n  cursor: pointer;\n}\n.ds-btn-quiet:hover { background: transparent; color: var(--bay); }\n.ds-btn-quiet:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }\n.ds-btn-quiet:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Paper field, bay stroke, full width. Placeholder is soft ink.",
+      "html": "<label class=\"ds-field\">Email\n  <input class=\"ds-input\" type=\"email\" placeholder=\"name@company.com\">\n</label>",
+      "css": ".ds-field {\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n  font-family: Barlow, sans-serif;\n  font-weight: 600;\n  color: var(--ink);\n  max-width: 24rem;\n}\n.ds-input {\n  background: var(--paper);\n  color: var(--ink);\n  border: 2px solid var(--bay);\n  padding: 0.45rem 0.55rem;\n  width: 100%;\n  font-family: Barlow, sans-serif;\n  font-weight: 500;\n}\n.ds-input::placeholder { color: var(--ink-soft); opacity: 1; }\n.ds-input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Daylight strip bay",
+    "overview": "Recruiting is a daylight working desk. The field is ground, the work sits on paper, and a bay bar carries the wordmark and the two destinations. A candidate is a progress strip: a full-height solid stage rail, then the name, then the scores. Hard, soft, and cultural are rings, read before the evidence. The same rail runs through the pipeline and the position table.\n\nThe system is flat and rectangular. Strokes are 2px. Corners are square. Reading type is self-hosted Barlow, 500 for text and 600 for titles. Barlow Condensed 600 carries labels, column heads, and the wordmark. Figures are tabular. The only motion is a score ring drawing once from empty to its value. Reduced motion shows the finished ring.\n\nStage is a solid ink. Scores are rings. A white board, a pale pill, and a row of naked numbers are outside this world.",
+    "keyCharacteristics": [
+      "Ground field, paper sheets, bay bar",
+      "Solid stage inks on rails and column heads",
+      "Three ring tones: hard, soft, and cultural",
+      "Square corners and a 2px stroke",
+      "One animation, on the score ring only"
+    ],
+    "rules": [
+      {
+        "name": "The Solid Stage Rule",
+        "body": "A stage is a solid ink on a full-height rail or a column head. It is never a pale tint and never a pill.",
+        "section": "colors"
+      },
+      {
+        "name": "The Below Ink Rule",
+        "body": "Below threshold is the only stage ink that carries ink text. Every other stage ink carries paper text.",
+        "section": "colors"
+      },
+      {
+        "name": "The Shared Value Rule",
+        "body": "The soft ring, the shortlisted stage, cobalt links, and the focus outline are one blue. The hard ring and the scored stage are one green. Do not split them into lookalike colors.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Faces Rule",
+        "body": "Barlow reads, including form labels and nav links. Barlow Condensed is the wordmark, the headlines, the meta line, the table heads, the legends, the status marks, and the ring captions. It is not body copy.",
+        "section": "typography"
+      },
+      {
+        "name": "The Shipped Weights Rule",
+        "body": "The hosted faces are Barlow 500, Barlow 600, and Barlow Condensed 600. font-synthesis is none, so a weight that is not hosted is not part of the system.",
+        "section": "typography"
+      },
+      {
+        "name": "The 860 Rule",
+        "body": "860px is the only breakpoint. Below it the header wraps to two rows, the score sheet stacks, the board stacks, and the case rail narrows from 1.15rem to 0.7rem. The type ramp stays put.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat Rule",
+        "body": "There is no drop shadow. Depth is ground, then paper, then the bay bar. Hover changes a fill. The only box-shadow is the inset 3px paper rule under the active nav link.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Square Rule",
+        "body": "Corners stay square. The circle belongs to the score ring.",
+        "section": "shapes"
+      },
+      {
+        "name": "The Two-Pixel Rule",
+        "body": "Strokes are 2px solid. Bay strokes controls, the login card, dialogs, and fieldsets. The line color strokes sheets, strips, and the case. An alert is stroked in the rejected stage ink.",
+        "section": "shapes"
+      },
+      {
+        "name": "The One Draw Rule",
+        "body": "Each score ring draws once from empty to its value, 700ms, cubic-bezier(0.16, 1, 0.3, 1). prefers-reduced-motion shows the finished ring. Nothing else animates.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do paint the page field ground and put the work on paper.",
+      "Do use bay for the bar, the primary button, the caret, the selection, and the default table rail, with paper as the text on bay.",
+      "Do keep body copy, alerts, and history lines to a 68ch measure.",
+      "Do keep figures tabular.",
+      "Do draw score rings as inline SVG: track in the line color, arc in the hard, soft, or cultural tone, number in Barlow 600 at 32px.",
+      "Do keep the focus outline 3px solid in the focus color, offset 2px.",
+      "Do self-host Barlow 500, Barlow 600, and Barlow Condensed 600 as woff2."
+    ],
+    "donts": [
+      "Don't round corners.",
+      "Don't add a drop shadow or an offset shadow. The inset 3px paper rule under the active nav link is the only box-shadow.",
+      "Don't show a stage or a scoring status as a pale pill.",
+      "Don't animate anything except the score ring's single draw.",
+      "Don't uppercase anything except the Recruiting wordmark.",
+      "Don't use a face or a weight that is not hosted.",
+      "Don't replace the three rings with a row of naked numbers.",
+      "Don't add a shipping raster."
+    ]
+  }
+}

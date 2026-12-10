@@ -174,8 +174,14 @@ Manager by Cloud Run; the remaining plain vars are set in `--set-env-vars`.
 | `IMAP_HOST`                 |         | Leave blank; email ingestion not used in prod          |
 | `IMAP_USER`                 |         | Leave blank                                            |
 | `IMAP_PASSWORD`             |         | Leave blank                                            |
-| `IMAP_FOLDER`               |         | Leave blank                                            |
+| `IMAP_FOLDER`               |         | Leave default (`INBOX`)                                |
 | `FRONTEND_DIST`             |         | Set to `/app/frontend/dist` in Dockerfile              |
+| `HIRING_ROOM_BASE_URL`      |         | Leave blank; Hiring Room is not used in this deploy   |
+| `HIRING_ROOM_CLIENT_ID`     |         | Leave blank                                            |
+| `HIRING_ROOM_CLIENT_SECRET` |         | Leave blank                                            |
+| `HIRING_ROOM_USERNAME`      |         | Leave blank                                            |
+| `HIRING_ROOM_PASSWORD`      |         | Leave blank                                            |
+| `HIRING_ROOM_VACANCY_POSITIONS` |     | Leave blank                                            |
 
 ---
 

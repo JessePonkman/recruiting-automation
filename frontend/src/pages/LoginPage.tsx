@@ -24,9 +24,12 @@ export function LoginPage() {
   }
 
   return (
-    <main className="login">
-      <h1>Log in</h1>
+    <main className="gate">
+      <div className="gate-bar">
+        <span className="brand">Recruiting</span>
+      </div>
       <form onSubmit={handleSubmit}>
+        <h1>Log in</h1>
         <label>
           Email
           <input

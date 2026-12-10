@@ -51,7 +51,7 @@ export function AddCandidateDialog({ positionId, onAdded, onClose }: Props) {
   }
 
   return (
-    <section role="dialog" aria-label="Add candidate">
+    <section className="dialog" role="dialog" aria-label="Add candidate">
       <h2>Add candidate</h2>
       <form onSubmit={handleSubmit}>
         <label>

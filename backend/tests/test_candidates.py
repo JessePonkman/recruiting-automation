@@ -1,18 +1,24 @@
 import hashlib
 import io
+import threading
+import time
 import uuid
 import zipfile
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app import storage
 from app.auth import create_access_token
+from app.config import Settings
 from app.db import get_db
 from app.main import create_app
-from app.models import Candidate, User
+from app.models import Application, Candidate, StageEvent, User
+from app.routers.candidates import get_storage
+from app.storage import BlobStorage
 
 MAX_BYTES = 10 * 1024 * 1024
 PDF = b"%PDF-1.4\n" + b"0" * 64 + b"\n%%EOF\n"
@@ -578,3 +584,474 @@ def test_two_candidates_may_both_be_cleared_to_blank_email_and_linkedin(client, 
 
     assert ra.status_code == 200
     assert rb.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# DELETE /api/candidates/{id} – steps 1-5
+# ---------------------------------------------------------------------------
+
+_CANDIDATE_KEYS = {
+    "id",
+    "full_name",
+    "email",
+    "phone",
+    "linkedin_url",
+    "cv_sha256",
+    "cv_uploaded_at",
+}
+
+
+def _make_position(client, auth) -> int:
+    """Create a position via the API and return its id."""
+    r = client.post(
+        "/api/positions",
+        json={"title": f"SWE-{uuid.uuid4().hex[:6]}", "jd_text": "Write great code."},
+        headers=auth,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _make_application(
+    engine, candidate_id: int, position_id: int, scoring_status: str = "done"
+) -> int:
+    """Insert an application row directly and return its id."""
+    with Session(engine) as s:
+        app = Application(
+            candidate_id=candidate_id,
+            position_id=position_id,
+            source="manual",
+            stage="new",
+            scoring_status=scoring_status,
+        )
+        s.add(app)
+        s.commit()
+        return app.id
+
+
+def _make_stage_event(engine, application_id: int) -> int:
+    """Insert a creation stage_event and return its id."""
+    with Session(engine) as s:
+        evt = StageEvent(application_id=application_id, from_stage=None, to_stage="new")
+        s.add(evt)
+        s.commit()
+        return evt.id
+
+
+# ---- Step 1: happy path ----
+
+
+def test_delete_candidate_removes_rows_and_returns_candidate_json(
+    client, auth, blobs, migrated_engine
+):
+    """Step 1: DELETE removes the candidate, all its applications and their stage_events in one shot.
+    Returns 200 with the candidate JSON captured before the delete.
+    Bystander candidate/application/events are untouched."""
+    target = upload(client, auth, full_name="Alice Target").json()
+    bystander = upload(client, auth, full_name="Bob Bystander").json()
+
+    pos1_id = _make_position(client, auth)
+    pos2_id = _make_position(client, auth)
+
+    app1_id = _make_application(migrated_engine, target["id"], pos1_id)
+    app2_id = _make_application(migrated_engine, target["id"], pos2_id)
+    bystander_app_id = _make_application(migrated_engine, bystander["id"], pos1_id)
+
+    _make_stage_event(migrated_engine, app1_id)
+    _make_stage_event(migrated_engine, app2_id)
+    _make_stage_event(migrated_engine, bystander_app_id)
+
+    r = client.delete(f"/api/candidates/{target['id']}", headers=auth)
+
+    assert r.status_code == 200
+    body = r.json()
+    # Response body is the candidate JSON that existed before delete
+    assert body["id"] == target["id"]
+    assert body["full_name"] == "Alice Target"
+    assert set(body.keys()) == _CANDIDATE_KEYS
+
+    # Candidate is gone
+    assert (
+        client.get(f"/api/candidates/{target['id']}", headers=auth).status_code == 404
+    )
+
+    # Applications are gone
+    with Session(migrated_engine) as s:
+        assert s.get(Application, app1_id) is None
+        assert s.get(Application, app2_id) is None
+        # Stage events are gone
+        assert (
+            s.scalars(
+                select(StageEvent).where(StageEvent.application_id == app1_id)
+            ).first()
+            is None
+        )
+        assert (
+            s.scalars(
+                select(StageEvent).where(StageEvent.application_id == app2_id)
+            ).first()
+            is None
+        )
+
+    # Bystander is fully intact
+    assert (
+        client.get(f"/api/candidates/{bystander['id']}", headers=auth).status_code
+        == 200
+    )
+    with Session(migrated_engine) as s:
+        assert s.get(Application, bystander_app_id) is not None
+        assert (
+            s.scalars(
+                select(StageEvent).where(StageEvent.application_id == bystander_app_id)
+            ).first()
+            is not None
+        )
+
+
+def test_delete_candidate_response_has_exactly_candidate_keys(client, auth, blobs):
+    """Step 1: Response has exactly the same 7 keys as GET /api/candidates/{id}."""
+    created = upload(client, auth, full_name="Shape Check").json()
+
+    r = client.delete(f"/api/candidates/{created['id']}", headers=auth)
+
+    assert r.status_code == 200
+    assert set(r.json().keys()) == _CANDIDATE_KEYS
+
+
+# ---- Step 2: edge cases ----
+
+
+def test_delete_candidate_unknown_id_returns_404(client, auth):
+    """Step 2: DELETE on a non-existent id returns 404 'Candidate not found'."""
+    r = client.delete("/api/candidates/2147483646", headers=auth)
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Candidate not found"
+
+
+def test_delete_candidate_requires_auth(client):
+    """Step 2: DELETE without a token returns 401."""
+    r = client.delete("/api/candidates/1")
+
+    assert r.status_code == 401
+
+
+def test_delete_candidate_with_zero_applications_returns_200(client, auth, blobs):
+    """Step 2: A candidate with no applications can be deleted successfully."""
+    created = upload(client, auth, full_name="No Apps").json()
+
+    r = client.delete(f"/api/candidates/{created['id']}", headers=auth)
+
+    assert r.status_code == 200
+    assert r.json()["id"] == created["id"]
+    assert (
+        client.get(f"/api/candidates/{created['id']}", headers=auth).status_code == 404
+    )
+
+
+# ---- Step 3: scoring guard ----
+
+
+def test_delete_candidate_refused_while_any_app_running_returns_409(
+    client, auth, blobs, migrated_engine
+):
+    """Step 3: 409 when any application has scoring_status 'running'; nothing is deleted."""
+    candidate = upload(client, auth, full_name="Guard Test").json()
+    pos_id = _make_position(client, auth)
+    app_id = _make_application(
+        migrated_engine, candidate["id"], pos_id, scoring_status="running"
+    )
+
+    r = client.delete(f"/api/candidates/{candidate['id']}", headers=auth)
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Cannot delete while scoring is running"
+    # Nothing deleted
+    assert (
+        client.get(f"/api/candidates/{candidate['id']}", headers=auth).status_code
+        == 200
+    )
+    with Session(migrated_engine) as s:
+        assert s.get(Application, app_id) is not None
+
+
+def test_delete_candidate_allowed_while_apps_pending(
+    client, auth, blobs, migrated_engine
+):
+    """Step 3: pending scoring_status is allowed; delete succeeds."""
+    candidate = upload(client, auth, full_name="Pending OK").json()
+    pos_id = _make_position(client, auth)
+    _make_application(
+        migrated_engine, candidate["id"], pos_id, scoring_status="pending"
+    )
+
+    r = client.delete(f"/api/candidates/{candidate['id']}", headers=auth)
+
+    assert r.status_code == 200
+
+
+def test_delete_candidate_lock_blocks_until_lock_released(
+    client, auth, blobs, migrated_engine
+):
+    """Step 3 (Lessons): DELETE must acquire FOR UPDATE locks on application rows.
+    A competitor holds the lock and writes scoring_status=running (uncommitted).
+    DELETE must block until the competitor commits; it then reads running and returns 409.
+    Without with_for_update, DELETE sees stale pending and returns 200 instead."""
+    candidate = upload(client, auth, full_name="Lock Candidate").json()
+    cid = candidate["id"]
+    pos_id = _make_position(client, auth)
+    app_id = _make_application(migrated_engine, cid, pos_id, scoring_status="pending")
+
+    response: dict = {}
+
+    def do_delete():
+        response["r"] = client.delete(f"/api/candidates/{cid}", headers=auth)
+
+    with Session(migrated_engine) as holder:
+        # Acquire lock and change scoring_status to running (not committed)
+        app_row = holder.execute(
+            select(Application).where(Application.id == app_id).with_for_update()
+        ).scalar_one()
+        app_row.scoring_status = "running"
+
+        thread = threading.Thread(target=do_delete)
+        thread.start()
+
+        try:
+            deadline = time.monotonic() + 15
+            # Poll from AUTOCOMMIT connection – a regular transaction sees a snapshot
+            with migrated_engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as probe:
+                while not probe.execute(
+                    text(
+                        "SELECT 1 FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' "
+                        "AND datname = current_database()"
+                    )
+                ).first():
+                    assert time.monotonic() < deadline, (
+                        "DELETE never blocked on the row lock"
+                    )
+                    if not thread.is_alive():
+                        break  # DELETE returned immediately (no lock acquired)
+                    time.sleep(0.02)
+        finally:
+            holder.commit()  # release lock and commit scoring_status=running
+            thread.join(timeout=15)
+
+    # DELETE acquired the lock, saw running status, and returned 409
+    assert response["r"].status_code == 409
+    with Session(migrated_engine) as s:
+        assert s.get(Application, app_id) is not None
+
+
+# ---- Step 4: re-upload after delete ----
+
+
+def test_delete_candidate_then_reupload_returns_201_not_409(client, auth, blobs):
+    """Step 4: After DELETE, re-posting the same CV/email/linkedin creates a new candidate, not 409."""
+    content = unique_pdf()
+    email = f"reupload-{uuid.uuid4().hex[:8]}@example.com"
+    linkedin = f"https://www.linkedin.com/in/reupload-{uuid.uuid4().hex[:8]}"
+
+    r1 = upload(client, auth, content=content, email=email, linkedin_url=linkedin)
+    assert r1.status_code == 201
+    old_id = r1.json()["id"]
+
+    del_r = client.delete(f"/api/candidates/{old_id}", headers=auth)
+    assert del_r.status_code == 200  # guard: delete succeeded
+
+    r2 = upload(client, auth, content=content, email=email, linkedin_url=linkedin)
+
+    assert r2.status_code == 201
+    assert r2.json()["id"] != old_id
+
+
+# ---- Step 5: CV blob deleted after commit ----
+
+
+class _FakeS3WithDelete:
+    """Minimal fake S3 client that also supports delete_object."""
+
+    def __init__(self):
+        self.objects: dict[tuple[str, str], bytes] = {}
+        self.deleted: list[str] = []
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        self.objects[(Bucket, Key)] = Body
+
+    def get_object(self, Bucket, Key):
+        if (Bucket, Key) not in self.objects:
+            raise ClientError(
+                {"Error": {"Code": "NoSuchKey", "Message": "missing"}}, "GetObject"
+            )
+        data = self.objects[(Bucket, Key)]
+        return {"Body": type("_B", (), {"read": lambda s: data})()}
+
+    def delete_object(self, Bucket, Key):
+        self.objects.pop((Bucket, Key), None)
+        self.deleted.append(Key)
+
+    def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+        return (
+            f"https://fake.test/{Params['Bucket']}/{Params['Key']}?expires={ExpiresIn}"
+        )
+
+    def head_bucket(self, Bucket):
+        pass
+
+
+@pytest.fixture
+def client_with_storage_override(migrated_engine, jwt_secret):
+    """Client whose get_storage is overridden via dependency_overrides (not monkeypatched class),
+    per the Lessons rule about @lru_cache.  Returns (TestClient, _FakeS3WithDelete)."""
+    fake_s3 = _FakeS3WithDelete()
+    fake_settings = Settings(S3_BUCKET="testbucket")
+    fake_storage = BlobStorage(fake_settings, client=fake_s3)
+
+    app = create_app()
+
+    def _get_db():
+        with Session(migrated_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = _get_db
+    app.dependency_overrides[get_storage] = lambda: fake_storage
+
+    return TestClient(app), fake_s3
+
+
+def test_delete_candidate_removes_cv_blob_after_commit(
+    client_with_storage_override, auth, migrated_engine
+):
+    """Step 5: After a successful DELETE, the candidate's cv_blob_key is deleted from storage.
+    The blob is removed only after the database commit, so a failed commit would not lose the CV."""
+    tc, fake_s3 = client_with_storage_override
+
+    # Upload a candidate (puts the blob into fake_s3.objects)
+    content = unique_pdf()
+    r = tc.post(
+        "/api/candidates",
+        headers=auth,
+        files={"cv": ("cv.pdf", content, "application/octet-stream")},
+    )
+    assert r.status_code == 201
+    cid = r.json()["id"]
+
+    # Confirm the blob is in storage before delete
+    with Session(migrated_engine) as s:
+        blob_key = s.get(Candidate, cid).cv_blob_key
+    assert ("testbucket", blob_key) in fake_s3.objects
+
+    r_del = tc.delete(f"/api/candidates/{cid}", headers=auth)
+
+    assert r_del.status_code == 200
+    # Blob key was deleted from storage
+    assert blob_key in fake_s3.deleted
+    assert ("testbucket", blob_key) not in fake_s3.objects
+
+
+def test_delete_candidate_blocks_while_candidate_row_is_locked(
+    client, auth, blobs, migrated_engine
+):
+    """DELETE locks the candidate row before it reads applications.
+    A transaction holding that row inserts a running application and commits only after DELETE is waiting.
+    DELETE then sees running and returns 409. Without the candidate lock it would miss that row and
+    try to delete the candidate out from under the new application."""
+    candidate = upload(client, auth, full_name="Candidate Row Lock").json()
+    cid = candidate["id"]
+    pos_id = _make_position(client, auth)
+    response: dict = {}
+
+    def do_delete():
+        try:
+            response["r"] = client.delete(f"/api/candidates/{cid}", headers=auth)
+        except Exception as exc:  # noqa: BLE001 — the worker thread must record any failure
+            response["exc"] = exc
+
+    saw_wait = False
+    with Session(migrated_engine) as holder:
+        holder.execute(
+            select(Candidate).where(Candidate.id == cid).with_for_update()
+        ).scalar_one()
+        app = Application(
+            candidate_id=cid,
+            position_id=pos_id,
+            source="manual",
+            stage="new",
+            scoring_status="running",
+        )
+        holder.add(app)
+        holder.flush()
+        app_id = app.id
+        thread = threading.Thread(target=do_delete)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 15
+            with migrated_engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as probe:
+                while True:
+                    waiting = probe.execute(
+                        text(
+                            "SELECT 1 FROM pg_stat_activity "
+                            "WHERE wait_event_type = 'Lock' "
+                            "AND datname = current_database()"
+                        )
+                    ).first()
+                    if waiting:
+                        saw_wait = True
+                        break
+                    assert time.monotonic() < deadline, (
+                        "DELETE never blocked on the candidate row lock"
+                    )
+                    if not thread.is_alive():
+                        break
+                    time.sleep(0.02)
+        finally:
+            holder.commit()
+            thread.join(timeout=15)
+
+    assert saw_wait, "DELETE returned without waiting for the candidate row lock"
+    assert "exc" not in response, response.get("exc")
+    assert response["r"].status_code == 409
+    assert response["r"].json()["detail"] == "Cannot delete while scoring is running"
+    assert client.get(f"/api/candidates/{cid}", headers=auth).status_code == 200
+    with Session(migrated_engine) as s:
+        assert s.get(Candidate, cid) is not None
+        assert s.get(Application, app_id) is not None
+
+
+def test_storage_failure_does_not_restore_a_committed_candidate_delete(
+    client_with_storage_override, auth, migrated_engine
+):
+    """The CV blob is removed only after commit. A storage error then leaves the candidate gone
+    and the blob still stored. Deleting the blob first would roll the candidate back."""
+    tc, fake_s3 = client_with_storage_override
+    content = unique_pdf()
+    created = tc.post(
+        "/api/candidates",
+        headers=auth,
+        files={"cv": ("cv.pdf", content, "application/octet-stream")},
+    )
+    assert created.status_code == 201
+    cid = created.json()["id"]
+    with Session(migrated_engine) as s:
+        blob_key = s.get(Candidate, cid).cv_blob_key
+    assert ("testbucket", blob_key) in fake_s3.objects
+
+    def delete_object(Bucket, Key):
+        raise ClientError(
+            {"Error": {"Code": "InternalError", "Message": "storage down"}},
+            "DeleteObject",
+        )
+
+    fake_s3.delete_object = delete_object
+
+    with pytest.raises(ClientError):
+        tc.delete(f"/api/candidates/{cid}", headers=auth)
+
+    assert tc.get(f"/api/candidates/{cid}", headers=auth).status_code == 404
+    assert ("testbucket", blob_key) in fake_s3.objects
+    assert blob_key not in fake_s3.deleted

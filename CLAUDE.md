@@ -43,3 +43,8 @@ Rules learned from past reviews. Appended by `/dev-team` with the owner's approv
 - Check a deploy runbook command against the real CLI help or a dry run before approval, and give every service account that touches a resource an explicit IAM grant. Name-grep tests on the doc catch neither.
 - When a runbook passes a secret by name (`docker run -e VAR`), export it inside a subshell so the child sees it and the operator's shell does not keep it.
 - `docker run` does not deliver piped stdin unless `-i` is set, and `-t` makes a password prompt read the terminal instead of the pipe.
+- When a matching rule is removed, re-point or delete every test that still sets up the old trigger. Otherwise the test passes through the "nothing matched" path and no longer covers what its name claims.
+- A test that a path does not call drain must enter that path, and it must leave a pending row that drain would change. An early return on an empty queue hides the bug.
+- Scope and quality checks diff against local `main`. When that ref is behind `origin/main`, judge the change against the branch parent, and run mutation only on the files this task changed.
+- Vendored quality-tool environments need `tree-sitter-language-pack==1.29.0`. The mutator environment has no pytest, so mutation has to call the project interpreter by an absolute path.
+- A blank `KEY=` in an env example is a set empty string after copy, not the code's default.

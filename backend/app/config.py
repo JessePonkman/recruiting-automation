@@ -27,3 +27,11 @@ class Settings(BaseSettings):
     IMAP_PASSWORD: str = ""
     IMAP_FOLDER: str = "INBOX"
     FRONTEND_DIST: str = ""
+    # Hiring Room poller (python -m app.hiring_room). Secrets come from the environment.
+    HIRING_ROOM_BASE_URL: str = ""
+    HIRING_ROOM_CLIENT_ID: str = ""
+    HIRING_ROOM_CLIENT_SECRET: str = ""
+    HIRING_ROOM_USERNAME: str = ""
+    HIRING_ROOM_PASSWORD: str = ""
+    # vacancyId:positionId pairs, comma-separated. Empty stores candidates and opens no applications.
+    HIRING_ROOM_VACANCY_POSITIONS: str = ""

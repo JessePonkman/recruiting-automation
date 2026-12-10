@@ -228,3 +228,128 @@ describe("editing a candidate", () => {
     expect(await screen.findByRole("heading", { name: "Ada King" })).toBeInTheDocument();
   });
 });
+
+describe("delete candidate", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows a 'Delete candidate' button in the read-only view", async () => {
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+    });
+    renderAppAt("/candidates/1");
+
+    expect(await screen.findByRole("button", { name: "Delete candidate" })).toBeInTheDocument();
+  });
+
+  it("does not show Delete candidate button while edit form is open", async () => {
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+    });
+    renderAppAt("/candidates/1");
+    // Button must be present in view mode first (this assertion drives the RED failure)
+    expect(await screen.findByRole("button", { name: "Delete candidate" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    // Button must disappear once the edit form opens
+    expect(screen.queryByRole("button", { name: "Delete candidate" })).not.toBeInTheDocument();
+  });
+
+  it("clicking Delete and confirming calls DELETE /api/candidates/{id} and navigates to /candidates", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const deleted: number[] = [];
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+      "DELETE /api/candidates/1": () => {
+        deleted.push(1);
+        return { body: candidate };
+      },
+      "GET /api/candidates": () => ({ body: { items: [], total: 0, limit: 20, offset: 0 } }),
+    });
+    renderAppAt("/candidates/1");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete candidate" }));
+
+    expect(deleted).toEqual([1]);
+    // Navigated away from the detail page
+    expect(screen.queryByRole("heading", { name: "Ada Lovelace" })).not.toBeInTheDocument();
+  });
+
+  it("window.confirm receives the exact agreed copy", async () => {
+    const spyConfirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+    });
+    renderAppAt("/candidates/1");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete candidate" }));
+
+    expect(spyConfirm).toHaveBeenCalledWith(
+      "Delete this candidate and all of their applications?",
+    );
+  });
+
+  it("cancelling confirm does not call DELETE and stays on the candidate page", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const deleted: number[] = [];
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+      "DELETE /api/candidates/1": () => {
+        deleted.push(1);
+        return { body: candidate };
+      },
+    });
+    renderAppAt("/candidates/1");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete candidate" }));
+
+    expect(deleted).toEqual([]);
+    expect(screen.getByRole("heading", { name: "Ada Lovelace" })).toBeInTheDocument();
+  });
+
+  it("on DELETE failure shows the server detail string in role=alert and stays on the page", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+      "DELETE /api/candidates/1": () => ({
+        status: 409,
+        body: { detail: "Cannot delete while scoring is running" },
+      }),
+    });
+    renderAppAt("/candidates/1");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete candidate" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot delete while scoring is running",
+    );
+    expect(screen.getByRole("heading", { name: "Ada Lovelace" })).toBeInTheDocument();
+  });
+
+  it("on DELETE failure without string detail shows the fallback text in role=alert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubRoutes({
+      "GET /api/candidates/1": () => ({ body: candidate }),
+      "GET /api/candidates/1/cv": () => ({ body: { ok: true } }),
+      "DELETE /api/candidates/1": () => ({
+        status: 500,
+        body: { detail: { error: "unknown" } },
+      }),
+    });
+    renderAppAt("/candidates/1");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete candidate" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not delete the candidate",
+    );
+  });
+});
