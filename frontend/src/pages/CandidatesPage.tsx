@@ -34,6 +34,7 @@ export function CandidatesPage() {
         <table>
           <thead>
             <tr>
+              <th className="rail" />
               <th>Name</th>
               <th>Email</th>
               <th>Phone</th>
@@ -42,6 +43,7 @@ export function CandidatesPage() {
           <tbody>
             {page.items.map((c) => (
               <tr key={c.id}>
+                <td className="rail" aria-hidden="true" />
                 <td>
                   <Link to={`/candidates/${c.id}`}>{c.full_name?.trim() || "Unnamed candidate"}</Link>
                 </td>
