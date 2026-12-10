@@ -27,7 +27,9 @@ class LLMError(Exception):
     """The LLM step failed: bad LLM_MODEL, a provider error, or no schema-valid output after retrying."""
 
 
-def _build_client(provider: str, name: str, model: str, settings: Settings, **extra_kwargs):
+def _build_client(
+    provider: str, name: str, model: str, settings: Settings, **extra_kwargs
+):
     """Build a chat client from CHAT_MODELS. Raises LLMError on construction failure."""
     try:
         cls, key_setting = CHAT_MODELS[provider]
@@ -56,7 +58,9 @@ def _bind(model: str, schema: type[BaseModel], client, settings: Settings):
         # ponytail: broad except, provider clients raise version-dependent types (they already retry 429s)
         return client.bind_tools([schema], tool_choice=schema.__name__), name
     except Exception as exc:
-        raise LLMError(f"cannot bind tools for {schema.__name__}: {type(exc).__name__}") from exc
+        raise LLMError(
+            f"cannot bind tools for {schema.__name__}: {type(exc).__name__}"
+        ) from exc
 
 
 def structured(
@@ -121,7 +125,9 @@ def _shrink_input(data: bytes, mime: str) -> tuple[bytes, str]:
     return buf.getvalue(), "image/png"
 
 
-def _multipart(fields: list[tuple[str, str]], files: list[tuple[str, bytes, str]]) -> tuple[bytes, str]:
+def _multipart(
+    fields: list[tuple[str, str]], files: list[tuple[str, bytes, str]]
+) -> tuple[bytes, str]:
     boundary = f"----banner{uuid.uuid4().hex}"
     chunks: list[bytes] = []
     for name, value in fields:
@@ -205,4 +211,6 @@ def generate_image(
         ],
         files,
     )
-    return _ensure_png(_image_from_workers(_post_workers(url, token, body, content_type)))
+    return _ensure_png(
+        _image_from_workers(_post_workers(url, token, body, content_type))
+    )

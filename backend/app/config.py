@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     IMAP_USER: str = ""
     IMAP_PASSWORD: str = ""
     IMAP_FOLDER: str = "INBOX"
+    FRONTEND_DIST: str = ""
     # Hiring Room poller (python -m app.hiring_room). Secrets come from the environment.
     HIRING_ROOM_BASE_URL: str = ""
     HIRING_ROOM_CLIENT_ID: str = ""

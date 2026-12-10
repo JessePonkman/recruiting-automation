@@ -134,7 +134,9 @@ def test_default_llm_model_is_gemini(monkeypatch):
     assert model_version == "gemini-flash-lite-latest"
 
 
-@pytest.mark.parametrize("value", ["", "gemini-flash-lite-latest", "google_genai:", "nope:x"])
+@pytest.mark.parametrize(
+    "value", ["", "gemini-flash-lite-latest", "google_genai:", "nope:x"]
+)
 def test_malformed_or_unknown_env_model_raises_llm_error_before_any_call(
     monkeypatch, value
 ):
@@ -205,7 +207,11 @@ def test_default_model_builds_the_google_class_with_its_key(monkeypatch, built):
     assert built == [
         (
             "google",
-            {"model": "gemini-flash-lite-latest", "api_key": "g-key", "max_tokens": 4096},
+            {
+                "model": "gemini-flash-lite-latest",
+                "api_key": "g-key",
+                "max_tokens": 4096,
+            },
         )
     ]
 

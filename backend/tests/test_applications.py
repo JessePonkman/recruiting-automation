@@ -571,6 +571,7 @@ def test_stage_move_blocked_behind_a_row_lock_rechecks_the_committed_stage(
 # Score-on-apply helpers (Steps 3–5)
 # ---------------------------------------------------------------------------
 
+
 def _seed_candidate_with_cv(engine):
     """Create a Candidate whose CV bytes are in FakeStorage; return (candidate_id, storage)."""
     digest = uuid.uuid4().hex + uuid.uuid4().hex
@@ -874,6 +875,7 @@ def test_no_text_cv_still_returns_201_and_marks_failed(migrated_engine, hr):
     assert row.scoring_error  # non-empty; LLM was never called
     assert fake_client.calls == []  # NoTextError is raised before any LLM call
 
+
 # Detail endpoint – score fields (steps 1-3)
 
 
@@ -918,7 +920,9 @@ def test_detail_returns_score_fields_when_scored(client, hr, migrated_engine):
     assert detail["scoring_error"] is None
 
 
-def test_detail_includes_all_score_keys_with_null_when_pending(client, hr, migrated_engine):
+def test_detail_includes_all_score_keys_with_null_when_pending(
+    client, hr, migrated_engine
+):
     """Step 2a: a freshly created (pending) application has all score keys present and null."""
     app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
 
@@ -938,7 +942,9 @@ def test_detail_includes_all_score_keys_with_null_when_pending(client, hr, migra
         assert detail[key] is None, f"expected {key!r} to be null, got {detail[key]!r}"
 
 
-def test_detail_includes_scoring_error_and_null_scores_when_failed(client, hr, migrated_engine):
+def test_detail_includes_scoring_error_and_null_scores_when_failed(
+    client, hr, migrated_engine
+):
     """Step 2b: a failed application carries scoring_error and all score fields null."""
     app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
     _set_scoring(migrated_engine, app["id"], "failed", "CV has no extractable text")
@@ -1017,7 +1023,9 @@ def test_detail_stage_events_exclude_other_applications(client, hr, migrated_eng
     # Move app_b so it has an extra event
     assert _move(client, hr, app_b["id"], "rejected").status_code == 200
 
-    detail = client.get(f"/api/applications/{app_a['id']}", headers=hr["headers"]).json()
+    detail = client.get(
+        f"/api/applications/{app_a['id']}", headers=hr["headers"]
+    ).json()
 
     assert len(detail["stage_events"]) == 1
     event_ids_in_detail = {ev["id"] for ev in detail["stage_events"]}
@@ -1032,7 +1040,15 @@ def test_detail_stage_events_exclude_other_applications(client, hr, migrated_eng
 # Regression guard – list / create / rescore / stage-move keep the original 7 keys (step 4)
 
 _VIEW_KEYS = frozenset(
-    {"id", "candidate_id", "position_id", "source", "referrer", "stage", "scoring_status"}
+    {
+        "id",
+        "candidate_id",
+        "position_id",
+        "source",
+        "referrer",
+        "stage",
+        "scoring_status",
+    }
 )
 
 
@@ -1113,7 +1129,9 @@ def test_detail_returns_triage_field_when_set(client, hr, migrated_engine):
 
     detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
 
-    assert "triage" in detail, f"'triage' key missing from detail response: {list(detail.keys())}"
+    assert "triage" in detail, (
+        f"'triage' key missing from detail response: {list(detail.keys())}"
+    )
     assert detail["triage"]["outcome"] == "passed"
 
 
@@ -1126,7 +1144,9 @@ def test_detail_returns_null_triage_when_not_set(client, hr, migrated_engine):
 
     detail = client.get(f"/api/applications/{app['id']}", headers=hr["headers"]).json()
 
-    assert "triage" in detail, f"'triage' key missing from detail response: {list(detail.keys())}"
+    assert "triage" in detail, (
+        f"'triage' key missing from detail response: {list(detail.keys())}"
+    )
     assert detail["triage"] is None
 
 
@@ -1136,7 +1156,9 @@ def test_list_filters_by_needs_review_stage(client, hr, migrated_engine):
     RED failure: 422 because 'needs_review' is not in STAGES (Literal validation rejects it).
     """
     app = _created(client, hr, _candidate(migrated_engine), _position(client, hr))
-    _set_stage(migrated_engine, app["id"], "needs_review")  # RED: Postgres enum violation
+    _set_stage(
+        migrated_engine, app["id"], "needs_review"
+    )  # RED: Postgres enum violation
 
     r = client.get("/api/applications?stage=needs_review", headers=hr["headers"])
 
@@ -1155,9 +1177,11 @@ def _set_needs_review_with_triage(engine, application_id):
     with Session(engine) as session:
         app = session.get(Application, application_id)
         app.stage = "needs_review"  # RED: Postgres enum violation (enum value absent)
-        app.triage = {               # RED: AttributeError (triage column absent)
+        app.triage = {  # RED: AttributeError (triage column absent)
             "outcome": "needs_review",
-            "filters": [{"requirement": "Inglés avanzado", "verdict": "unknown", "evidence": []}],
+            "filters": [
+                {"requirement": "Inglés avanzado", "verdict": "unknown", "evidence": []}
+            ],
             "model_version": "test-model",
         }
         session.commit()
@@ -1199,7 +1223,11 @@ def test_needs_review_to_new_sets_scoring_pending_and_schedules_job(
     tc_create = _scoring_tc(migrated_engine, plain_client, storage)
     r201 = tc_create.post(
         "/api/applications",
-        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
         headers=hr["headers"],
     )
     assert r201.status_code == 201
@@ -1254,6 +1282,7 @@ def test_needs_review_to_other_stage_returns_422(client, hr, migrated_engine):
         r = _move(client, hr, app["id"], to_stage)
         assert r.status_code == 422, f"expected 422 for needs_review → {to_stage}"
 
+
 # ---------------------------------------------------------------------------
 # DELETE application – remove-readd ticket
 # ---------------------------------------------------------------------------
@@ -1270,7 +1299,10 @@ def test_delete_removes_application_and_stage_events_returns_view(
     app = _created(client, hr, candidate_id, position_id)
     app_id = app["id"]
     # sanity: row is there before the delete
-    assert client.get(f"/api/applications/{app_id}", headers=hr["headers"]).status_code == 200
+    assert (
+        client.get(f"/api/applications/{app_id}", headers=hr["headers"]).status_code
+        == 200
+    )
 
     r = client.delete(f"/api/applications/{app_id}", headers=hr["headers"])
 
@@ -1420,7 +1452,9 @@ def test_delete_with_for_update_blocks_until_lock_released(client, hr, migrated_
                         "AND datname = current_database()"
                     )
                 ).first():
-                    assert time.monotonic() < deadline, "DELETE never blocked on the row lock"
+                    assert time.monotonic() < deadline, (
+                        "DELETE never blocked on the row lock"
+                    )
                     if not thread.is_alive():
                         break  # DELETE returned immediately (no lock acquired)
                     time.sleep(0.02)
@@ -1452,7 +1486,11 @@ def test_pending_app_deleted_before_drain_is_not_claimed(migrated_engine, hr):
 
     r = tc.post(
         "/api/applications",
-        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
         headers=hr["headers"],
     )
     assert r.status_code == 201
@@ -1485,7 +1523,11 @@ def test_delete_then_readd_creates_fresh_application_with_full_scoring(
     tc1 = _scoring_tc(migrated_engine, fake_client_1, storage)
     r1 = tc1.post(
         "/api/applications",
-        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
         headers=hr["headers"],
     )
     assert r1.status_code == 201
@@ -1499,14 +1541,21 @@ def test_delete_then_readd_creates_fresh_application_with_full_scoring(
     del_r = tc1.delete(f"/api/applications/{app1_id}", headers=hr["headers"])
     assert del_r.status_code == 200  # FAILS in RED (endpoint not implemented → 405)
     assert del_r.json()["id"] == app1_id
-    assert tc1.get(f"/api/applications/{app1_id}", headers=hr["headers"]).status_code == 404
+    assert (
+        tc1.get(f"/api/applications/{app1_id}", headers=hr["headers"]).status_code
+        == 404
+    )
 
     # -- Re-add: same candidate, same position --
     fake_client_2 = FakeClient(TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS)
     tc2 = _scoring_tc(migrated_engine, fake_client_2, storage)
     r2 = tc2.post(
         "/api/applications",
-        json={"candidate_id": candidate_id, "position_id": position_id, "source": "manual"},
+        json={
+            "candidate_id": candidate_id,
+            "position_id": position_id,
+            "source": "manual",
+        },
         headers=hr["headers"],
     )
     assert r2.status_code == 201, r2.text

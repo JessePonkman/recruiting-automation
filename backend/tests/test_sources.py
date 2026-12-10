@@ -3,6 +3,7 @@
 Plan steps 1-4 live here. These tests FAIL until sources.py is implemented because
 the route does not exist yet (the app returns 404 for unknown paths).
 """
+
 import imaplib
 import socket
 import threading
@@ -82,6 +83,7 @@ def _make_client(engine):
     # The implementer will use get_storage from app.routers.candidates; we override it
     # so the dependency injector picks up our fake regardless of how it is imported.
     from app.routers.candidates import get_storage
+
     app.dependency_overrides[get_storage] = _get_storage
 
     return TestClient(app), fake_store
@@ -119,7 +121,9 @@ def test_mail_run_without_token_returns_401(sources_engine, monkeypatch):
     assert r.status_code == 401
 
 
-def test_mail_run_without_token_does_not_touch_imap(sources_engine, imap_server, monkeypatch):
+def test_mail_run_without_token_does_not_touch_imap(
+    sources_engine, imap_server, monkeypatch
+):
     """When auth fails the worker must never be called – returns 401 and no IMAP connection is made."""
     monkeypatch.setenv("IMAP_HOST", "imap.example.test")
     monkeypatch.setenv("IMAP_USER", "hr-user")
@@ -164,9 +168,7 @@ def test_mail_run_stores_candidate_marks_mail_read_and_returns_ok(
     assert r.json() == {"source": "mail", "status": "ok"}
 
     with Session(sources_engine) as db:
-        candidates = list(
-            db.scalars(select(Candidate).where(Candidate.email == email))
-        )
+        candidates = list(db.scalars(select(Candidate).where(Candidate.email == email)))
     assert len(candidates) == 1
     assert imap_server.seen == {"1"}
 
@@ -213,15 +215,15 @@ def test_mail_503_detail_contains_no_secrets_or_urls(sources_engine, monkeypatch
     assert "@" not in detail, "detail must not contain credentials"
 
 
-def test_mail_run_imap_oserror_returns_502(
-    sources_engine, imap_server, monkeypatch
-):
+def test_mail_run_imap_oserror_returns_502(sources_engine, imap_server, monkeypatch):
     """A fake IMAP that raises OSError on connect → 502 'Mail poll failed; check the server log'."""
     _silence_llm(monkeypatch)
     monkeypatch.setenv("IMAP_HOST", "imap.example.test")
     monkeypatch.setenv("IMAP_USER", "hr-user")
     monkeypatch.setenv("IMAP_PASSWORD", "pw")
-    imap_server.connect_failures = 1  # FakeServer.connect raises OSError on first attempt
+    imap_server.connect_failures = (
+        1  # FakeServer.connect raises OSError on first attempt
+    )
 
     client, _ = _make_client(sources_engine)
     headers = _auth_header(sources_engine)

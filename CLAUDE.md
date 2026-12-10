@@ -5,8 +5,8 @@ Subagents live in `.claude/agents/`. Pipeline: planner → tester (red) → impl
 ## Project commands
 Build, lint (+typecheck), format, test, dependency audit: set them in `.claude/project.env` (single source for hooks, agents and evals).
 - Run / e2e check: `docker compose up -d` then `uvicorn app.main:app` (backend/) and `npm run dev` (frontend/). Details in README after T01.
-- Deploy (staging) (TODO):
-- Deploy (prod) (TODO):
+- Deploy (staging): no staging environment; prod only.
+- Deploy (prod): `scripts/deploy-gcp.sh` (see DEPLOY.md; smoke with `scripts/smoke.sh`).
 
 ## Conventions
 - Test first: tests are written (and seen failing for the right reason) before code. Tests assert behavior through the public interface, never implementation.
@@ -40,6 +40,9 @@ Rules learned from past reviews. Appended by `/dev-team` with the owner's approv
 - Test fakes for LangChain replies must include plain-string content (a str, and str parts in lists), not only object or dict blocks, or parsing bugs on real replies go unseen.
 - Judge scope and size against the branch's real base (`origin/main`) when local `main` is stale. `merge-base HEAD main` counts files that are already merged.
 - After `TestClient.post()` returns, the database already includes whatever the background task committed during that call. A query at that point cannot still show the pre-scoring row.
+- Check a deploy runbook command against the real CLI help or a dry run before approval, and give every service account that touches a resource an explicit IAM grant. Name-grep tests on the doc catch neither.
+- When a runbook passes a secret by name (`docker run -e VAR`), export it inside a subshell so the child sees it and the operator's shell does not keep it.
+- `docker run` does not deliver piped stdin unless `-i` is set, and `-t` makes a password prompt read the terminal instead of the pipe.
 - When a matching rule is removed, re-point or delete every test that still sets up the old trigger. Otherwise the test passes through the "nothing matched" path and no longer covers what its name claims.
 - A test that a path does not call drain must enter that path, and it must leave a pending row that drain would change. An early return on an empty queue hides the bug.
 - Scope and quality checks diff against local `main`. When that ref is behind `origin/main`, judge the change against the branch parent, and run mutation only on the files this task changed.

@@ -62,9 +62,9 @@ def test_upgrade_adds_needs_review_to_stage_enum(empty_database, alembic_cfg):
     command.upgrade(alembic_cfg(empty_database), "head")
 
     with empty_database.connect() as conn:
-        values = conn.execute(
-            text("SELECT unnest(enum_range(NULL::stage))")
-        ).scalars().all()
+        values = (
+            conn.execute(text("SELECT unnest(enum_range(NULL::stage))")).scalars().all()
+        )
 
     assert "needs_review" in values, (
         f"needs_review not found in stage enum. Current values: {values}"
@@ -81,19 +81,25 @@ def test_needs_review_application_with_triage_roundtrips(empty_database, alembic
 
     triage_payload = json.dumps({"outcome": "needs_review", "filters": []})
     with empty_database.begin() as conn:
-        conn.execute(text(
-            "INSERT INTO \"user\" (email, password_hash) VALUES ('u@test.com', 'x')"
-        ))
-        conn.execute(text(
-            "INSERT INTO candidate"
-            " (full_name, phone, cv_blob_key, cv_sha256, cv_kind, cv_uploaded_at)"
-            " VALUES ('T', '', 'k', 'h', 'raw', NOW())"
-        ))
-        conn.execute(text(
-            "INSERT INTO position"
-            " (title, jd_text, values_profile, status, scoring_config)"
-            " VALUES ('T', '', '', 'open', '{}')"
-        ))
+        conn.execute(
+            text(
+                "INSERT INTO \"user\" (email, password_hash) VALUES ('u@test.com', 'x')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO candidate"
+                " (full_name, phone, cv_blob_key, cv_sha256, cv_kind, cv_uploaded_at)"
+                " VALUES ('T', '', 'k', 'h', 'raw', NOW())"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO position"
+                " (title, jd_text, values_profile, status, scoring_config)"
+                " VALUES ('T', '', '', 'open', '{}')"
+            )
+        )
         conn.execute(
             text(
                 "INSERT INTO application"
@@ -126,7 +132,9 @@ def test_upgrade_allows_null_triage_on_existing_rows(empty_database, alembic_cfg
     # Insert a live application row (no triage column exists yet).
     with empty_database.begin() as conn:
         conn.execute(
-            text("INSERT INTO \"user\" (email, password_hash) VALUES ('u@test.com', 'x')")
+            text(
+                "INSERT INTO \"user\" (email, password_hash) VALUES ('u@test.com', 'x')"
+            )
         )
         conn.execute(
             text(

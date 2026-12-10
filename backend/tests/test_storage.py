@@ -134,5 +134,3 @@ def test_delete_calls_delete_object_and_removes_key():
     assert "cv/abc.pdf" in client.deleted_keys
     with pytest.raises(NotFound):
         s.get("cv/abc.pdf")
-
-

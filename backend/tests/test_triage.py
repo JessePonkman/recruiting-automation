@@ -3,6 +3,7 @@
 All imports from app.triage will raise ImportError in RED (the module does not exist yet).
 ImportError for a module the plan says does not exist is explicitly acceptable.
 """
+
 from types import SimpleNamespace
 
 import pytest
@@ -54,7 +55,9 @@ def _pos(jd="Requisitos excluyentes:\n- Python"):
     return SimpleNamespace(title="Backend Eng", jd_text=jd)
 
 
-def _run_triage(scripted_reply, cv="cv content", jd="Requisitos excluyentes:\n- Python"):
+def _run_triage(
+    scripted_reply, cv="cv content", jd="Requisitos excluyentes:\n- Python"
+):
     client = FakeClient(scripted_reply)
     result = triage(cv, _pos(jd), client=client)
     return result, client
@@ -123,7 +126,9 @@ def test_triage_result_schema_requires_evidence_list():
 
     with pytest.raises(ValidationError):
         TriageResult.model_validate(
-            {"filters": [{"requirement": "Python", "verdict": "met"}]}  # evidence missing
+            {
+                "filters": [{"requirement": "Python", "verdict": "met"}]
+            }  # evidence missing
         )
 
 
@@ -150,7 +155,9 @@ def test_system_message_names_additional_headings():
     assert any(
         h in system_msg.lower()
         for h in ("requisitos obligatorios", "imprescindible", "must-haves", "required")
-    ), f"Expected at least one additional heading in system message, got:\n{system_msg[:300]}"
+    ), (
+        f"Expected at least one additional heading in system message, got:\n{system_msg[:300]}"
+    )
 
 
 def test_system_message_names_the_unknown_rule():

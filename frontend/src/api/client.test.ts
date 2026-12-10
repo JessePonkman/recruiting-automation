@@ -116,7 +116,7 @@ describe("requestBlob with options", () => {
     setToken("tok-1");
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(new Blob([pngBytes], { type: "image/png" }), {
+      new Response(pngBytes, {
         status: 200,
         headers: { "Content-Type": "image/png" },
       }),
@@ -128,7 +128,8 @@ describe("requestBlob with options", () => {
 
     const result = await requestBlob("/api/positions/3/banner", { method: "POST", body: form });
 
-    expect(result).toBeInstanceOf(Blob);
+    expect(result.size).toBe(pngBytes.byteLength);
+    expect(result.type).toBe("image/png");
     const [, init] = fetchMock.mock.calls[0];
     expect(init.method).toBe("POST");
     expect(init.body).toBe(form);
@@ -155,7 +156,7 @@ describe("generateBanner", () => {
     setToken("tok-1");
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(new Blob([pngBytes], { type: "image/png" }), {
+      new Response(pngBytes, {
         status: 200,
         headers: { "Content-Type": "image/png" },
       }),
@@ -173,7 +174,8 @@ describe("generateBanner", () => {
       images: [img],
     });
 
-    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.size).toBe(pngBytes.byteLength);
+    expect(blob.type).toBe("image/png");
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://localhost:8000/api/positions/3/banner");
     expect(init.method).toBe("POST");

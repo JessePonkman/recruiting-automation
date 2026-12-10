@@ -56,7 +56,7 @@ function stubPositionAndBanner(overrides: { bannerStatus?: number } = {}) {
           headers: { "Content-Type": "application/json" },
         });
       }
-      return new Response(new Blob([PNG_BYTES], { type: "image/png" }), {
+      return new Response(PNG_BYTES, {
         status: 200,
         headers: { "Content-Type": "image/png" },
       });
@@ -196,7 +196,7 @@ describe("Generate banner", () => {
       }
       if (url.pathname === `/api/positions/${position.id}/banner` && method === "POST") {
         await gate;
-        return new Response(new Blob([PNG_BYTES], { type: "image/png" }), {
+        return new Response(PNG_BYTES, {
           status: 200,
           headers: { "Content-Type": "image/png" },
         });
@@ -216,7 +216,7 @@ describe("Generate banner", () => {
       }
       if (url.pathname === `/api/positions/${position.id}/banner` && method === "POST") {
         await gate;
-        return new Response(new Blob([PNG_BYTES], { type: "image/png" }), {
+        return new Response(PNG_BYTES, {
           status: 200,
           headers: { "Content-Type": "image/png" },
         });

@@ -8,13 +8,10 @@ database and bucket that are dropped/deleted after the test.
 """
 
 import imaplib
-import io
 import logging
-import os
 import runpy
 import sys
 import uuid
-import zipfile
 from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
@@ -24,16 +21,16 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from botocore.config import Config as BotoConfig
-from sqlalchemy import create_engine, make_url, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
-
-from app.db import database_url, session_maker as _session_maker_fn
-from app.models import Application, Candidate, Position, StageEvent
-from app.routers.candidates import get_storage as _get_storage_fn
-from sqlalchemy import select
 
 # Import scripted payloads and the FakeClient from the scoring unit tests.
 from test_scoring import GOOD_HIGHLIGHTS, GOOD_SCORES, TRIAGE_PASS, FakeClient
+
+from app.db import database_url
+from app.db import session_maker as _session_maker_fn
+from app.models import Application, Candidate, Position, StageEvent
+from app.routers.candidates import get_storage as _get_storage_fn
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -43,9 +40,11 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 # Infrastructure helpers
 # ---------------------------------------------------------------------------
 
+
 def _pg_server_url():
     """Base postgres URL (the compose Postgres) with no specific database."""
     from app.config import Settings
+
     return database_url(Settings().DATABASE_URL)
 
 
@@ -70,6 +69,7 @@ def _temp_db():
 def _temp_bucket():
     """Create a unique MinIO bucket, yield its name, delete it on exit."""
     from app.config import Settings
+
     settings = Settings()
     bucket = f"test-e2e-{uuid.uuid4().hex[:12]}"
     client = boto3.client(
@@ -147,6 +147,7 @@ def _candidate_for_email(engine, email: str) -> Candidate | None:
 # FakeServer  (identical to the one in test_email_ingest.py)
 # ---------------------------------------------------------------------------
 
+
 class FakeServer:
     """Fake imaplib.IMAP4_SSL; serves messages from a dict, records seen uids."""
 
@@ -176,8 +177,11 @@ class _FakeConnection:
             unseen = [u for u in s.messages if u not in s.seen]
             return ("OK", [" ".join(unseen).encode()])
         if command == "FETCH":
-            uid, spec = args
-            return ("OK", [(f"{uid} (UID {uid} BODY[] {{1}}".encode(), s.messages[uid])])
+            uid, _spec = args
+            return (
+                "OK",
+                [(f"{uid} (UID {uid} BODY[] {{1}}".encode(), s.messages[uid])],
+            )
         if command == "STORE":
             s.seen.add(args[0])
             return ("OK", [b"stored"])
@@ -191,7 +195,10 @@ class _FakeConnection:
 # Message builders
 # ---------------------------------------------------------------------------
 
-def _mail_bytes(from_: str, subject: str, attachments=(), *, to: str | None = None) -> bytes:
+
+def _mail_bytes(
+    from_: str, subject: str, attachments=(), *, to: str | None = None
+) -> bytes:
     msg = EmailMessage()
     msg["From"] = from_
     msg["Subject"] = subject
@@ -212,6 +219,7 @@ def _unique_pdf() -> bytes:
 # ---------------------------------------------------------------------------
 # The end-to-end test
 # ---------------------------------------------------------------------------
+
 
 def test_e2e_cli_subject_match(monkeypatch, caplog):
     """
@@ -234,9 +242,9 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
         fake_server = FakeServer()
         ada_email = f"ada-{uuid.uuid4().hex[:8]}@example.test"
         bea_email = f"bea-{uuid.uuid4().hex[:8]}@example.test"
-        cy_email  = f"cy-{uuid.uuid4().hex[:8]}@example.test"
-        di_email  = f"di-{uuid.uuid4().hex[:8]}@example.test"
-        ed_email  = f"ed-{uuid.uuid4().hex[:8]}@example.test"
+        cy_email = f"cy-{uuid.uuid4().hex[:8]}@example.test"
+        di_email = f"di-{uuid.uuid4().hex[:8]}@example.test"
+        ed_email = f"ed-{uuid.uuid4().hex[:8]}@example.test"
 
         fake_server.messages["1"] = _mail_bytes(
             f"Ada Lovelace <{ada_email}>",
@@ -266,8 +274,12 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
 
         # 2 applications: triage + score + highlights each = 6 LLM calls
         fake_client = FakeClient(
-            TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
-            TRIAGE_PASS, GOOD_SCORES, GOOD_HIGHLIGHTS,
+            TRIAGE_PASS,
+            GOOD_SCORES,
+            GOOD_HIGHLIGHTS,
+            TRIAGE_PASS,
+            GOOD_SCORES,
+            GOOD_HIGHLIGHTS,
         )
 
         from app.llm import structured as llm_structured
@@ -280,7 +292,9 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
         # Patch env vars
         # Build a postgres URL pointing at the temp DB (keep the same host/port/user/pass)
         base = _pg_server_url()
-        temp_db_url = f"postgresql://recruiting:recruiting@{base.host}:{base.port}/{db_name}"
+        temp_db_url = (
+            f"postgresql://recruiting:recruiting@{base.host}:{base.port}/{db_name}"
+        )
         monkeypatch.setenv("DATABASE_URL", temp_db_url)
         monkeypatch.setenv("S3_BUCKET", bucket_name)
         monkeypatch.setenv("IMAP_HOST", "imap.example.test")
@@ -353,28 +367,37 @@ def test_e2e_cli_subject_match(monkeypatch, caplog):
         # Cy: candidate exists, no applications
         cy_cand = _candidate_for_email(engine, cy_email)
         assert cy_cand is not None, "Cy must be stored as a candidate"
-        assert _applications_for_email(engine, cy_email) == [], "Cy must have no applications"
+        assert _applications_for_email(engine, cy_email) == [], (
+            "Cy must have no applications"
+        )
 
         # Di: candidate exists, no applications
         di_cand = _candidate_for_email(engine, di_email)
         assert di_cand is not None, "Di must be stored as a candidate"
-        assert _applications_for_email(engine, di_email) == [], "Di must have no applications"
+        assert _applications_for_email(engine, di_email) == [], (
+            "Di must have no applications"
+        )
 
         # Ed: no candidate (no attachment)
-        assert _candidate_for_email(engine, ed_email) is None, "Ed must NOT be a candidate"
+        assert _candidate_for_email(engine, ed_email) is None, (
+            "Ed must NOT be a candidate"
+        )
 
         # FakeServer.seen == {'1','2','3','4'}, uid 5 stays unseen
-        assert fake_server.seen == {"1", "2", "3", "4"}, \
+        assert fake_server.seen == {"1", "2", "3", "4"}, (
             f"FakeServer.seen: {fake_server.seen}"
+        )
 
         # FakeClient: exactly 6 calls (triage, score, highlights for each application)
-        assert len(fake_client.calls) == 6, \
+        assert len(fake_client.calls) == 6, (
             f"FakeClient received {len(fake_client.calls)} calls, expected 6"
+        )
 
         # Log checks
         log_text = caplog.text
-        assert "no position matched" in log_text, \
+        assert "no position matched" in log_text, (
             "Must log 'no position matched' (uid 3)"
+        )
         # Verify uid 3 is mentioned in the no-match log
         assert "3" in log_text
         assert "is closed" in log_text, "Must log 'is closed' (uid 4, Product designer)"

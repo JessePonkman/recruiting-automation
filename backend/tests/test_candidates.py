@@ -451,7 +451,9 @@ def edit_body(**overrides):
 
 def test_put_replaces_fields_and_normalizes_email_and_linkedin(client, auth):
     n = uid()
-    created = upload(client, auth, full_name="Old Name", email=f"old-{n}@example.com").json()
+    created = upload(
+        client, auth, full_name="Old Name", email=f"old-{n}@example.com"
+    ).json()
 
     r = client.put(
         f"/api/candidates/{created['id']}",
@@ -488,7 +490,9 @@ def test_put_with_blank_email_and_linkedin_stores_null(client, auth):
         linkedin_url=f"https://www.linkedin.com/in/blank-{n}",
     ).json()
 
-    r = client.put(f"/api/candidates/{created['id']}", headers=auth, json=edit_body(full_name="X"))
+    r = client.put(
+        f"/api/candidates/{created['id']}", headers=auth, json=edit_body(full_name="X")
+    )
 
     assert r.status_code == 200
     assert r.json()["email"] is None
@@ -508,7 +512,9 @@ def test_put_with_non_string_field_is_422_and_changes_nothing(client, auth):
     n = uid()
     created = upload(client, auth, email=f"keep-{n}@example.com").json()
 
-    r = client.put(f"/api/candidates/{created['id']}", headers=auth, json=edit_body(email=5))
+    r = client.put(
+        f"/api/candidates/{created['id']}", headers=auth, json=edit_body(email=5)
+    )
 
     assert r.status_code == 422
     got = client.get(f"/api/candidates/{created['id']}", headers=auth).json()
@@ -527,7 +533,10 @@ def test_put_with_another_candidates_email_is_409_and_changes_nothing(client, au
     )
 
     assert r.status_code == 409
-    assert r.json()["detail"] == {"message": "Candidate already exists", "candidate_id": a["id"]}
+    assert r.json()["detail"] == {
+        "message": "Candidate already exists",
+        "candidate_id": a["id"],
+    }
     got = client.get(f"/api/candidates/{b['id']}", headers=auth).json()
     assert got["email"] == f"b-{n}@example.com"
     assert got["full_name"] == "Bee"
@@ -556,7 +565,9 @@ def test_put_with_own_email_in_other_case_is_not_a_collision(client, auth):
     a = upload(client, auth, email=f"own-{n}@example.com").json()
 
     r = client.put(
-        f"/api/candidates/{a['id']}", headers=auth, json=edit_body(email=f"OWN-{n}@example.com")
+        f"/api/candidates/{a['id']}",
+        headers=auth,
+        json=edit_body(email=f"OWN-{n}@example.com"),
     )
 
     assert r.status_code == 200
@@ -579,7 +590,15 @@ def test_two_candidates_may_both_be_cleared_to_blank_email_and_linkedin(client, 
 # DELETE /api/candidates/{id} – steps 1-5
 # ---------------------------------------------------------------------------
 
-_CANDIDATE_KEYS = {"id", "full_name", "email", "phone", "linkedin_url", "cv_sha256", "cv_uploaded_at"}
+_CANDIDATE_KEYS = {
+    "id",
+    "full_name",
+    "email",
+    "phone",
+    "linkedin_url",
+    "cv_sha256",
+    "cv_uploaded_at",
+}
 
 
 def _make_position(client, auth) -> int:
@@ -593,7 +612,9 @@ def _make_position(client, auth) -> int:
     return r.json()["id"]
 
 
-def _make_application(engine, candidate_id: int, position_id: int, scoring_status: str = "done") -> int:
+def _make_application(
+    engine, candidate_id: int, position_id: int, scoring_status: str = "done"
+) -> int:
     """Insert an application row directly and return its id."""
     with Session(engine) as s:
         app = Application(
@@ -620,7 +641,9 @@ def _make_stage_event(engine, application_id: int) -> int:
 # ---- Step 1: happy path ----
 
 
-def test_delete_candidate_removes_rows_and_returns_candidate_json(client, auth, blobs, migrated_engine):
+def test_delete_candidate_removes_rows_and_returns_candidate_json(
+    client, auth, blobs, migrated_engine
+):
     """Step 1: DELETE removes the candidate, all its applications and their stage_events in one shot.
     Returns 200 with the candidate JSON captured before the delete.
     Bystander candidate/application/events are untouched."""
@@ -648,7 +671,9 @@ def test_delete_candidate_removes_rows_and_returns_candidate_json(client, auth, 
     assert set(body.keys()) == _CANDIDATE_KEYS
 
     # Candidate is gone
-    assert client.get(f"/api/candidates/{target['id']}", headers=auth).status_code == 404
+    assert (
+        client.get(f"/api/candidates/{target['id']}", headers=auth).status_code == 404
+    )
 
     # Applications are gone
     with Session(migrated_engine) as s:
@@ -656,16 +681,23 @@ def test_delete_candidate_removes_rows_and_returns_candidate_json(client, auth, 
         assert s.get(Application, app2_id) is None
         # Stage events are gone
         assert (
-            s.scalars(select(StageEvent).where(StageEvent.application_id == app1_id)).first()
+            s.scalars(
+                select(StageEvent).where(StageEvent.application_id == app1_id)
+            ).first()
             is None
         )
         assert (
-            s.scalars(select(StageEvent).where(StageEvent.application_id == app2_id)).first()
+            s.scalars(
+                select(StageEvent).where(StageEvent.application_id == app2_id)
+            ).first()
             is None
         )
 
     # Bystander is fully intact
-    assert client.get(f"/api/candidates/{bystander['id']}", headers=auth).status_code == 200
+    assert (
+        client.get(f"/api/candidates/{bystander['id']}", headers=auth).status_code
+        == 200
+    )
     with Session(migrated_engine) as s:
         assert s.get(Application, bystander_app_id) is not None
         assert (
@@ -712,7 +744,9 @@ def test_delete_candidate_with_zero_applications_returns_200(client, auth, blobs
 
     assert r.status_code == 200
     assert r.json()["id"] == created["id"]
-    assert client.get(f"/api/candidates/{created['id']}", headers=auth).status_code == 404
+    assert (
+        client.get(f"/api/candidates/{created['id']}", headers=auth).status_code == 404
+    )
 
 
 # ---- Step 3: scoring guard ----
@@ -724,30 +758,41 @@ def test_delete_candidate_refused_while_any_app_running_returns_409(
     """Step 3: 409 when any application has scoring_status 'running'; nothing is deleted."""
     candidate = upload(client, auth, full_name="Guard Test").json()
     pos_id = _make_position(client, auth)
-    app_id = _make_application(migrated_engine, candidate["id"], pos_id, scoring_status="running")
+    app_id = _make_application(
+        migrated_engine, candidate["id"], pos_id, scoring_status="running"
+    )
 
     r = client.delete(f"/api/candidates/{candidate['id']}", headers=auth)
 
     assert r.status_code == 409
     assert r.json()["detail"] == "Cannot delete while scoring is running"
     # Nothing deleted
-    assert client.get(f"/api/candidates/{candidate['id']}", headers=auth).status_code == 200
+    assert (
+        client.get(f"/api/candidates/{candidate['id']}", headers=auth).status_code
+        == 200
+    )
     with Session(migrated_engine) as s:
         assert s.get(Application, app_id) is not None
 
 
-def test_delete_candidate_allowed_while_apps_pending(client, auth, blobs, migrated_engine):
+def test_delete_candidate_allowed_while_apps_pending(
+    client, auth, blobs, migrated_engine
+):
     """Step 3: pending scoring_status is allowed; delete succeeds."""
     candidate = upload(client, auth, full_name="Pending OK").json()
     pos_id = _make_position(client, auth)
-    _make_application(migrated_engine, candidate["id"], pos_id, scoring_status="pending")
+    _make_application(
+        migrated_engine, candidate["id"], pos_id, scoring_status="pending"
+    )
 
     r = client.delete(f"/api/candidates/{candidate['id']}", headers=auth)
 
     assert r.status_code == 200
 
 
-def test_delete_candidate_lock_blocks_until_lock_released(client, auth, blobs, migrated_engine):
+def test_delete_candidate_lock_blocks_until_lock_released(
+    client, auth, blobs, migrated_engine
+):
     """Step 3 (Lessons): DELETE must acquire FOR UPDATE locks on application rows.
     A competitor holds the lock and writes scoring_status=running (uncommitted).
     DELETE must block until the competitor commits; it then reads running and returns 409.
@@ -785,7 +830,9 @@ def test_delete_candidate_lock_blocks_until_lock_released(client, auth, blobs, m
                         "AND datname = current_database()"
                     )
                 ).first():
-                    assert time.monotonic() < deadline, "DELETE never blocked on the row lock"
+                    assert time.monotonic() < deadline, (
+                        "DELETE never blocked on the row lock"
+                    )
                     if not thread.is_alive():
                         break  # DELETE returned immediately (no lock acquired)
                     time.sleep(0.02)
@@ -847,7 +894,9 @@ class _FakeS3WithDelete:
         self.deleted.append(Key)
 
     def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
-        return f"https://fake.test/{Params['Bucket']}/{Params['Key']}?expires={ExpiresIn}"
+        return (
+            f"https://fake.test/{Params['Bucket']}/{Params['Key']}?expires={ExpiresIn}"
+        )
 
     def head_bucket(self, Bucket):
         pass
@@ -918,7 +967,7 @@ def test_delete_candidate_blocks_while_candidate_row_is_locked(
     def do_delete():
         try:
             response["r"] = client.delete(f"/api/candidates/{cid}", headers=auth)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — the worker thread must record any failure
             response["exc"] = exc
 
     saw_wait = False
