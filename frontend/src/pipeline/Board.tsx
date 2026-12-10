@@ -37,41 +37,46 @@ export function Board({ applications, names, onMove, onRemove }: Props) {
   return (
     <div className="board">
       {STAGES.map((stage) => (
-        <section key={stage} aria-label={STAGE_LABELS[stage]}>
+        <section key={stage} className={`column stage-${stage}`} aria-label={STAGE_LABELS[stage]}>
           <h2>{STAGE_LABELS[stage]}</h2>
           {applications
             .filter((a) => a.stage === stage)
             .map((application) => {
               const name = names[application.candidate_id] ?? "Loading...";
               return (
-                <article key={application.id} className="board-card">
-                  <strong>
-                    <Link to={`/applications/${application.id}`}>{name}</Link>
-                  </strong><span>{application.source}</span> <span>{application.scoring_status}</span>
-                  <select
-                    aria-label={`Move ${name}`}
-                    value=""
-                    onChange={(event) => choose(application, event.target.value as Stage)}
-                  >
-                    <option value="">Move to...</option>
-                    {STAGES.filter((s) => s !== stage).map((s) => (
-                      <option key={s} value={s}>
-                        {STAGE_LABELS[s]}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" onClick={() => onRemove(application)}>
-                    Remove {name}
-                  </button>
-                  {pending?.application.id === application.id && (
-                    <MoveReasonForm
-                      onConfirm={(reason) => {
-                        onMove(application, pending.to, reason);
-                        setPending(null);
-                      }}
-                      onCancel={() => setPending(null)}
-                    />
-                  )}
+                <article key={application.id} className="strip">
+                  <span className="rail" aria-hidden="true" />
+                  <div className="strip-body">
+                    <strong>
+                      <Link to={`/applications/${application.id}`}>{name}</Link>
+                    </strong>
+                    <p>{application.source}</p>
+                    <p className={`mark mark-${application.scoring_status}`}>{application.scoring_status}</p>
+                    <select
+                      aria-label={`Move ${name}`}
+                      value=""
+                      onChange={(event) => choose(application, event.target.value as Stage)}
+                    >
+                      <option value="">Move to...</option>
+                      {STAGES.filter((s) => s !== stage).map((s) => (
+                        <option key={s} value={s}>
+                          {STAGE_LABELS[s]}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" onClick={() => onRemove(application)}>
+                      Remove {name}
+                    </button>
+                    {pending?.application.id === application.id && (
+                      <MoveReasonForm
+                        onConfirm={(reason) => {
+                          onMove(application, pending.to, reason);
+                          setPending(null);
+                        }}
+                        onCancel={() => setPending(null)}
+                      />
+                    )}
+                  </div>
                 </article>
               );
             })}

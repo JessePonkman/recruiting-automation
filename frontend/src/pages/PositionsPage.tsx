@@ -22,6 +22,7 @@ export function PositionsPage() {
         <table>
           <thead>
             <tr>
+              <th className="rail" />
               <th>Title</th>
               <th>Status</th>
               <th />
@@ -29,7 +30,8 @@ export function PositionsPage() {
           </thead>
           <tbody>
             {positions.map((p) => (
-              <tr key={p.id}>
+              <tr key={p.id} className={p.status === "closed" ? "is-closed" : "is-open"}>
+                <td className="rail" aria-hidden="true" />
                 <td><Link to={`/positions/${p.id}`}>{p.title}</Link></td>
                 <td>
                   <span className={`badge badge-${p.status}`}>{p.status}</span>

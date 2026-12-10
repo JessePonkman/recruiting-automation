@@ -11,13 +11,43 @@ import {
 import { ApiError } from "../api/client";
 import type { ScoringConfig } from "../api/positions";
 import { STAGE_LABELS } from "../pipeline/Board";
+import { ScoreRing } from "./ScoreRing";
 
-function Section({ name, children }: { name: string; children: ReactNode }) {
+function Section({
+  name,
+  children,
+  className,
+  quiet,
+}: {
+  name: string;
+  children: ReactNode;
+  className?: string;
+  quiet?: boolean;
+}) {
   return (
-    <section aria-label={name}>
-      <h2>{name}</h2>
+    <section aria-label={name} className={className}>
+      <h2 className={quiet ? "sr-only" : undefined}>{name}</h2>
       {children}
     </section>
+  );
+}
+
+export function hasScoreRings(application: ApplicationDetail) {
+  return application.score_hard != null && application.scoring_status !== "failed";
+}
+
+export function ScoreRings({ application }: { application: ApplicationDetail }) {
+  const planes: [string, number | null, "hard" | "soft" | "cultural"][] = [
+    ["Hard", application.score_hard, "hard"],
+    ["Soft", application.score_soft, "soft"],
+    ["Cultural", application.score_cultural, "cultural"],
+  ];
+  return (
+    <div className="rings">
+      {planes.map(([label, score, tone]) => (
+        <ScoreRing key={label} label={label} value={score} tone={tone} />
+      ))}
+    </div>
   );
 }
 
@@ -37,22 +67,19 @@ export function ScoresSection({ application }: { application: ApplicationDetail 
     );
   }
   const rationale = application.score_rationale;
-  const planes: [string, number | null | undefined, ScorePlane | undefined][] = [
-    ["Hard", application.score_hard, rationale?.hard],
-    ["Soft", application.score_soft, rationale?.soft],
-    ["Cultural", application.score_cultural, rationale?.cultural],
+  const planes: [string, ScorePlane | undefined][] = [
+    ["Hard", rationale?.hard],
+    ["Soft", rationale?.soft],
+    ["Cultural", rationale?.cultural],
   ];
   return (
-    <Section name="Scores">
-      {planes.map(([label, score, plane]) => (
+    <Section name="Scores" className="notes" quiet>
+      {planes.map(([label, plane]) => (
         <div key={label}>
-          <h3>
-            {label}: {score ?? "not scored"}
-          </h3>
           {plane?.note && <p>{plane.note}</p>}
           {plane?.evidence.length ? (
             <>
-              <h4>Evidence</h4>
+              <h4>{label} evidence</h4>
               <ul>
                 {plane.evidence.map((quote) => (
                   <li key={quote}>{quote}</li>
@@ -62,8 +89,8 @@ export function ScoresSection({ application }: { application: ApplicationDetail 
           ) : null}
           {plane?.gaps.length ? (
             <>
-              <h4>Gaps</h4>
-              <ul>
+              <h4 className="gap">{label} gaps</h4>
+              <ul className="gaps">
                 {plane.gaps.map((gap) => (
                   <li key={gap}>{gap}</li>
                 ))}
@@ -77,7 +104,15 @@ export function ScoresSection({ application }: { application: ApplicationDetail 
 }
 
 // Same rule as backend threshold.evaluate: weighted >= threshold and hard >= hard_floor.
-export function PassFailSection({ application, config }: { application: ApplicationDetail; config: ScoringConfig }) {
+export function PassFailSection({
+  application,
+  config,
+  quiet,
+}: {
+  application: ApplicationDetail;
+  config: ScoringConfig;
+  quiet?: boolean;
+}) {
   if (application.passed === null) {
     return (
       <Section name="Pass or fail">
@@ -103,7 +138,7 @@ export function PassFailSection({ application, config }: { application: Applicat
     );
   }
   return (
-    <Section name="Pass or fail">
+    <Section name="Pass or fail" className={application.passed ? "verdict-pass" : "verdict-fail"} quiet={quiet}>
       <h3>{application.passed ? "Passed" : "Below threshold"}</h3>
       <ul>
         {reasons.map((reason) => (

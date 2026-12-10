@@ -21,10 +21,10 @@ Scoring against the JD and the company values profile, with a logged HR override
 Pipeline board with nine stages in board order: New, Needs review, Scored, Below threshold, Shortlisted, Interview, Offer, Hired, Rejected (stored as new, needs_review, scored, below_threshold, shortlisted, interview, offer, hired, rejected). Candidates arrive by LinkedIn, job posting, email, manual upload or referral.
 
 ## Capabilities and Constraints
-Routes: login, positions (list, form, pipeline board), candidates (list, detail), application detail. Stack: Vite, React, TypeScript, no UI library, no web fonts. Product name in the header: "Recruiting" (inferred from the page title).
+Routes: login, positions (list, view, form, pipeline board, banner), candidates (list, detail), application detail, and Sources (Manual, Mail, Hiring Room, LinkedIn). Stack: Vite, React, TypeScript, no UI library, no web fonts. Product name in the header: "Recruiting" (inferred from the page title).
 
 ## Brand Commitments
-None confirmed. No logo or brand colors exist (inferred: none wanted; a light, restrained look with one accent was the approved default).
+The working look is the daylight strip bay in DESIGN.md. No logo.
 
 ## Evidence on Hand
 No testimonials, metrics or brand assets. None may be invented.
